@@ -43,7 +43,7 @@ RUNS = {
         "v_drift": 0.405,
         "f_samp": 12.5,
         "t_delay": 20.48,
-        "dz_shaping": 1.25, # ~0.405/0.762 * 2.36 mm (same 232ns shaper delay!)
+        "dz_shaping": 1.76, # mm (empirical 12.5 MHz AGET 232ns shaper + discrete sampling Z offset)
     },
 }
 
@@ -347,10 +347,12 @@ def main():
         else:
             p3 = nt.reshape(-1)
         pts = out["points"] * 100.0  # (N, 4, 3) in MC geometry mm
-        # Map Z from MC geometry to run geometry if different
-        if abs(a.mc_vdrift - cfg["v_drift"]) > 1e-4 or abs(a.mc_fsamp - cfg["f_samp"]) > 1e-4:
-            cell = (pts[..., 2] / (a.mc_vdrift * 10.0) + a.mc_tdelay) * a.mc_fsamp
-            pts[..., 2] = (cell / cfg["f_samp"] - cfg["t_delay"]) * cfg["v_drift"] * 10.0
+        # Map Z from each model's MC z_mm_per_cell (from args.json if present) to run geometry
+        mp_dir = mp if os.path.isdir(mp) else os.path.dirname(mp)
+        args_p = os.path.join(mp_dir, "args.json")
+        mc_zbin = float(json.load(open(args_p)).get("z_mm_per_cell", a.mc_vdrift * 10.0 / a.mc_fsamp)) if os.path.exists(args_p) else (a.mc_vdrift * 10.0 / a.mc_fsamp)
+        if abs(zbin - mc_zbin) > 1e-4:
+            pts[..., 2] = pts[..., 2] * (zbin / mc_zbin)
         all_p3.append(p3)
         all_pts.append(pts)
 

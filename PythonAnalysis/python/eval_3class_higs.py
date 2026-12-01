@@ -18,8 +18,17 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--model", required=True)
     p.add_argument("--run", choices=["190mbar", "250mbar"], default="190mbar")
+    p.add_argument("--mc-zbin", type=float, default=None, help="MC z_mm_per_cell (default: auto from args.json or 0.3048)")
     p.add_argument("--out", default=None)
     a = p.parse_args()
+
+    mc_zbin = a.mc_zbin
+    if mc_zbin is None:
+        args_p = os.path.join(os.path.dirname(a.model), "args.json")
+        if os.path.exists(args_p):
+            mc_zbin = float(json.load(open(args_p)).get("z_mm_per_cell", 0.3048))
+        else:
+            mc_zbin = 0.3048
 
     cfg = RUNS[a.run]
     zbin = cfg["v_drift"] * 10.0 / cfg["f_samp"]
@@ -53,9 +62,8 @@ def main():
     probs = ex / ex.sum(axis=1, keepdims=True)
     cls = np.argmax(probs, axis=1)
     pts = out["points"] * 100.0
-    if a.run == "250mbar":
-        cell = (pts[..., 2] / (0.762 * 10.0) + 10.24) * 25.0
-        pts[..., 2] = (cell / cfg["f_samp"] - cfg["t_delay"]) * cfg["v_drift"] * 10.0
+    if abs(zbin - mc_zbin) > 1e-4:
+        pts[..., 2] = pts[..., 2] * (zbin / mc_zbin)
 
     names = ["p+15N", "a+12C", "3alpha"]
     print(f"\n=== 3-CLASS UNFILTERED {a.run} (N = {len(imgs)} events, image-only, NO gain table!) ===")

@@ -5,7 +5,7 @@ Uses exact SNR-matched detector augmentation:
   - Protons (class 0): peak_adc in [350, 900] (matching real HIγS 190 mbar med q_max = 556 ADC -> ~6% threshold / ~3% noise!)
   - Alpha+C12 & 3-alpha (classes 1, 2): peak_adc in [1000, 3800] (matching med q_max = 2562 ADC).
 """
-import argparse, json, os, sys
+import argparse, glob, json, os, sys
 import tensorflow as tf
 
 sys.path.insert(0, "/home/jovyan/ELITPC/TPCReco/PythonAnalysis/python")
@@ -69,9 +69,19 @@ def augment_with_snr(img, peak_lo, peak_hi):
     return x / mx
 
 
-def load_3class(proton_dirs, alpha_dirs, three_dirs, val_fraction=0.1, batch=32, seed=1, val_events=1500):
+def _expand(pats):
+    out = []
+    for p in pats:
+        m = sorted(glob.glob(p))
+        out.extend(m if m else [p])
+    return out
+
+
+def load_3class(proton_dirs, alpha_dirs, three_dirs, val_fraction=0.1, batch=32, seed=1, val_events=1500,
+                p_snr=(300.0, 950.0), a_snr=(1000.0, 3800.0)):
     # Balance classes equally: 1/3 proton, 1/3 alpha+C12, 1/3 3-alpha
     def make_group(dirs, cls_id, peak_lo, peak_hi):
+        dirs = _expand(dirs)
         trs, vas = [], []
         for d in dirs:
             ds = openDataset(d)
@@ -92,9 +102,9 @@ def load_3class(proton_dirs, alpha_dirs, three_dirs, val_fraction=0.1, batch=32,
 
         return tr_g.map(map_tr, tf.data.AUTOTUNE), va_g.map(map_va, tf.data.AUTOTUNE)
 
-    tr0, va0 = make_group(proton_dirs, 0, 300.0, 950.0)
-    tr1, va1 = make_group(alpha_dirs, 1, 1000.0, 3800.0)
-    tr2, va2 = make_group(three_dirs, 2, 1000.0, 3800.0)
+    tr0, va0 = make_group(proton_dirs, 0, p_snr[0], p_snr[1])
+    tr1, va1 = make_group(alpha_dirs, 1, a_snr[0], a_snr[1])
+    tr2, va2 = make_group(three_dirs, 2, a_snr[0], a_snr[1])
 
     tr = tf.data.Dataset.sample_from_datasets([tr0, tr1, tr2], weights=[0.34, 0.33, 0.33], seed=seed)
     tr = tr.shuffle(1000, seed=seed).batch(batch).prefetch(tf.data.AUTOTUNE)
@@ -116,14 +126,18 @@ def main():
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--lr", type=float, default=1e-3)
     p.add_argument("--huber-delta-mm", type=float, default=10.0)
+    p.add_argument("--z-mm-per-cell", type=float, default=0.3048)
+    p.add_argument("--p-snr", type=float, nargs=2, default=[300.0, 950.0])
+    p.add_argument("--a-snr", type=float, nargs=2, default=[1000.0, 3800.0])
     p.add_argument("--val-events", type=int, default=1500)
     p.add_argument("--seed", type=int, default=1)
     a = p.parse_args()
 
     v3.HUBER_DELTA = a.huber_delta_mm / v3.SCALE
     tf.keras.utils.set_random_seed(a.seed)
-    tr, va = load_3class(a.proton, a.alpha, a.three, batch=a.batch, seed=a.seed, val_events=a.val_events)
-    model = v3.build_model_v3(width=1.0, head="heatmap_cross", z_mm_per_cell=0.3048, n_classes=3)
+    tr, va = load_3class(a.proton, a.alpha, a.three, batch=a.batch, seed=a.seed, val_events=a.val_events,
+                         p_snr=tuple(a.p_snr), a_snr=tuple(a.a_snr))
+    model = v3.build_model_v3(width=1.0, head="heatmap_cross", z_mm_per_cell=a.z_mm_per_cell, n_classes=3)
     lr = tf.keras.optimizers.schedules.CosineDecay(a.lr, decay_steps=a.epochs * a.steps, alpha=0.01)
     model.compile(
         optimizer=tf.keras.optimizers.Adam(lr),
