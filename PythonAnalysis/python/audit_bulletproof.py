@@ -415,11 +415,18 @@ def part_cross_matrix():
     print("Saved ->", os.path.join(OUT_DIR, "cross_pressure_matrix.json"))
 
 
+_TB_CACHE = {}
+
 def _bragg_worker(args):
     im, sd, p_mbar, zbin, t0, dz, coup = args
-    tb = BraggTables(p_mbar)
+    tb = _TB_CACHE.get(p_mbar)
+    if tb is None:
+        tb = BraggTables(p_mbar)
+        _TB_CACHE[p_mbar] = tb
     try:
-        out, loss, info = BraggEventFit(im, sd, tb, zbin, t0, dz_shaping=dz, couple_carbon=coup).fit()
+        # Exact Giovinazzo 232ns AGET shaper + drift attachment (raw unshifted pixel Z, zero dz fudge!)
+        out, loss, info = BraggEventFit(im, sd, tb, zbin, t0, dz_shaping=0.0,
+                                        couple_carbon=coup, use_shaper=True, use_attachment=True).fit()
         return out
     except Exception:
         return sd.copy()
