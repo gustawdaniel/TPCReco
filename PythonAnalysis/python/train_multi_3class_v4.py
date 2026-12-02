@@ -26,15 +26,15 @@ Z_REF_190 = 0.3048  # 0.762 cm/us * 10 / 25.0 MHz
 Z_250 = 0.3240      # 0.405 cm/us * 10 / 12.5 MHz
 
 
-def augment_with_snr(img, peak_lo, peak_hi):
+def augment_with_snr(img, peak_lo, peak_hi, strip_blur_prob=0.25):
     x = tf.maximum(img, 0.0)
-    # 0. Random strip-axis transverse diffusion / Micromegas PSF jitter (bridges MC 1.37mm <-> real 190mbar 1.65mm!)
-    if tf.random.uniform(()) < 0.65:
-        sig_s = tf.random.uniform((), 0.25, 0.95)
-        ks = tf.range(-3, 4, dtype=tf.float32)
+    # 0. Mild strip-axis transverse PSF jitter (only mild when MC is physically calibrated!)
+    if strip_blur_prob > 0.0 and tf.random.uniform(()) < strip_blur_prob:
+        sig_s = tf.random.uniform((), 0.20, 0.55)
+        ks = tf.range(-2, 3, dtype=tf.float32)
         k1 = tf.exp(-0.5 * (ks / sig_s) ** 2)
         k1 = k1 / tf.reduce_sum(k1)
-        ker = tf.tile(tf.reshape(k1, (7, 1, 1, 1)), (1, 1, 3, 1))
+        ker = tf.tile(tf.reshape(k1, (5, 1, 1, 1)), (1, 1, 3, 1))
         x = tf.nn.depthwise_conv2d(x[None], ker, strides=[1, 1, 1, 1], padding="SAME")[0]
     # 1. Per-projection + mild per-strip Micromegas gain jitter
     x = x * tf.random.uniform((1, 1, 3), 0.88, 1.12)

@@ -13,7 +13,7 @@ Key improvements over v2 (driven by forensic analysis of real 190 mbar HIγS dat
      - Realistic 1-3 strip horizontal saturation recovery tails (amp 0.005..0.025, matching ev 4/60/143/159/2787/2428).
      - Drift electron attachment (0..30%), per-view gain jitter (+-12%), gamma jitter, pedestal noise + mlHitFilter envelope.
 """
-import argparse, itertools, json, os, sys
+import argparse, glob, itertools, json, os, sys
 import numpy as np
 import tensorflow as tf
 
@@ -121,6 +121,11 @@ def augment_detector(img):
 
 
 def load(dirs, val_fraction=0.1, batch=32, seed=1, val_events=0, augment=False):
+    expanded = []
+    for pat in dirs:
+        m = sorted(glob.glob(pat))
+        expanded.extend(m if m else [pat])
+    dirs = expanded
     train, val = [], []
     for d in dirs:
         ds = openDataset(d)
