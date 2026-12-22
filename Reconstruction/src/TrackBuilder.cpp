@@ -162,7 +162,6 @@ double TrackBuilder::getChargeRatio(double charge, double gainRaw, const Hypothe
 void TrackBuilder::setEvent(std::shared_ptr<EventTPC> aEvent){
 
   myEventPtr = aEvent;
-  mlRunDone = false;
   myFittedTrack = Track3D();
   
   std::string hName, hTitle;
@@ -280,6 +279,7 @@ void TrackBuilder::setEvent(std::shared_ptr<EventTPC> aEvent){
 /////////////////////////////////////////////////////////
 void TrackBuilder::reconstruct(){
 
+  mlRunDone = false; // new event: the event object is reused, setEvent() is not called for every event
   mydEdxHisto = TH1F();
   myThreeProngMatches.clear();
   hTimeProjection.Reset();  
