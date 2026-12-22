@@ -12,6 +12,8 @@
 #include "TPCReco/EventSourceBase.h"
 #include "TPCReco/EventRaw.h"
 #include "TPCReco/PedestalCalculatorGRAW.h"
+#include "TPCReco/PedestalCalculatorQuietCell.h"
+#include "TPCReco/PedestalCalculatorCommonMode.h"
 #include <boost/property_tree/json_parser.hpp>
 
 class EventSourceGRAW: public EventSourceBase {
@@ -29,6 +31,9 @@ public:
   std::shared_ptr<TProfile> getPedestalProfilePerAsad(int coboId, int asadId) { return myPedestalCalculator.GetPedestalProfilePerAsad(coboId, asadId); }
 
   std::shared_ptr<TH1D> getFpnProfilePerAget(int coboId, int asadId, int agetId) { return myPedestalCalculator.GetFpnProfilePerAget(coboId, asadId, agetId); }
+
+  // baseline subtracted from a cell of the current event: relative pedestal of the channel + average FPN of the AGET in that cell
+  double getPedestalCorrection(int coboId, int asadId, int agetId, int chanId, int cell) { return myPedestalCalculator.GetPedestalCorrection(coboId, asadId, agetId, chanId, cell); }
 
   std::shared_ptr<eventraw::EventRaw> getCurrentEventRaw() { return myCurrentEventRaw; }
 
@@ -90,6 +95,15 @@ private:
 protected: // needed for EventSourceMultiGRAW
 
   bool removePedestal{true};
+
+  // optional second passes of the pedestal subtraction, applied to the filled event in this order:
+  // common mode of the quiet strips instead of the FPN (pedestal.commonMode), see PedestalCalculatorCommonMode,
+  // then the quiet-cell correction (pedestal.quietCells), see PedestalCalculatorQuietCell
+  bool commonModePedestal{false};
+  PedestalCalculatorCommonMode myCommonModePedestal;
+  bool quietCellPedestal{false};
+  PedestalCalculatorQuietCell myQuietCellPedestal;
+  void applySecondPassPedestal();
 
 private:
   unsigned long int startingEventIndex{0};

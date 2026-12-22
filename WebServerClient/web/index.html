@@ -18,8 +18,8 @@
     <h1>TPC Web GUI</h1>
     <div class="status-bar" id="modeBox">
       <span class="item"><span class="caption">Mode</span><span id="modeLabel" class="mode-label">NONE</span></span>
-      <button type="button" id="btnOpen" class="item file active" title="Click to open a ROOT or GRAW file on the server">
-        <span class="caption">File &#9662;</span><span id="fileName" class="file-name">No input.</span>
+      <button type="button" id="btnOpen" class="item file active" title="Click to choose a data set: a run or an event list">
+        <span class="caption">Data set &#9662;</span><span id="fileName" class="file-name">No input.</span>
       </button>
       <span class="item"><span class="caption">Events</span><span id="nEvents">–</span></span>
       <form id="formGotoEvent" class="item active">
@@ -30,12 +30,18 @@
         <label class="caption" for="inpEntry">Frame</label>
         <input id="inpEntry" type="number" min="0" step="1" title="Type a frame (file entry) and press Enter to go to it">
       </form>
-      <span class="item" id="listBox" hidden title="Position in the event list (input.eventList); the arrows step through the listed events">
-        <span class="caption">List</span><span id="listPosition">–</span>
-      </span>
+      <form id="listBox" class="item active" hidden novalidate title="Position in the event list (input.eventList): type a number and press Enter to go to that listed event; the arrows step through the list">
+        <label class="caption" for="inpListPosition">List</label>
+        <span class="list-position"><input id="inpListPosition" type="number" min="1" step="1"><span id="listSize">/ –</span></span>
+      </form>
     </div>
     <span id="connection" class="connection" title="Connection to the tpcWebGUI server">●</span>
     <span id="message" class="message" role="status"></span>
+    <span class="logos">
+      <img src="logo/FUW_znak.png" alt="Faculty of Physics, University of Warsaw" onerror="this.remove()">
+      <img src="logo/ELITEPC_znak.png" alt="ELITPC" onerror="this.remove()">
+    </span>
+    <button type="button" id="btnExit" class="exit" title="Stop the tpcWebGUI server (the output file is closed)">Exit</button>
   </header>
 
   <main>
@@ -51,7 +57,7 @@
         <div class="buttons">
           <div class="arrows">
             <button id="btnPrevious" class="nav arrow" title="Previous event" aria-label="Previous event">&#9664;</button>
-            <button id="btnNext" class="nav arrow" title="Next event" aria-label="Next event">&#9654;</button>
+            <button id="btnNext" class="nav arrow" title="Next event &amp; save" aria-label="Next event and save">&#9654;<span class="arrowLabel"> &amp; Save</span></button>
           </div>
           <button id="btnReset" class="nav" title="Reload the current event, and reset all settings.">Reset event</button>
           <button id="btnResetRate" class="nav" title="Clear rate graph" hidden>Reset rate</button>
@@ -63,16 +69,21 @@
         <label title="Enables automatic zoom in on region with deposits"><input type="checkbox" id="chkAutoZoom"> Auto zoom</label>
         <label title="Enables manual track reconstruction mode"><input type="checkbox" id="chkRecoMode"> Manual reco</label>
         <label title="Display event rate plot"><input type="checkbox" id="chkRate"> Display rate</label>
+        <label title="Richardson-Lucy deconvolution of the clean cluster before the track fit. Disabled in the GUI: set it at start-up with --reconstruction.deconvolutionEnable true (detector response from reconstruction.deconvolutionResponseFile)"><input type="checkbox" id="chkDeconvolution" disabled> Deconvolution</label>
       </section>
 
       <details class="group collapsible" id="markersBox">
         <summary title="Click to expand / collapse">Segment creation</summary>
+        <div class="reco-mode" role="radiogroup" title="Manual reconstruction mode; changing it clears the clicked points">
+          <label title="Click the vertex, then the end of each segment"><input type="radio" name="recoMode" value="2prong" checked> 2-prong</label>
+          <label title="Click two points on each track; the vertex is where the track lines cross"><input type="radio" name="recoMode" value="3prong"> 3-prong</label>
+        </div>
         <div class="buttons three">
-          <button id="btnClearTrack" class="reco" title="Remove tracks from images. If &quot;Fit segments&quot; will NOT be clicked, the track will still be saved to the reco file">Clear track</button>
+          <button id="btnClearTrack" class="reco" title="Remove the clicked points/segments and the fitted track from the images. A track fitted before is still saved to the reco file on Next event">Clear track</button>
           <button id="btnAddSegment" class="reco" title="Click to add segments end point. All segments share a common vertex - the starting point of the first segment. Each point is set by coordinates on two projections">Add segment</button>
           <button id="btnFitSegments" class="reco" title="Calculate 3D orientation from the 2D projections">Fit segments</button>
         </div>
-        <p id="recoHint" class="hint" hidden>Click a point on one U/V/W projection, then the same point on another projection.</p>
+        <p id="recoHint" class="hint" hidden></p>
       </details>
 
       <details class="group collapsible" id="eventTypeBox">
@@ -92,29 +103,75 @@
         </form>
       </details>
 
-      <section class="logos">
-        <img src="logo/FUW_znak.png" alt="Faculty of Physics, University of Warsaw" onerror="this.remove()">
-        <img src="logo/ELITEPC_znak.png" alt="ELITPC" onerror="this.remove()">
-      </section>
     </aside>
   </main>
 
   <dialog id="openDialog">
     <form method="dialog" id="formOpen">
-      <h2>Open file</h2>
-      <div class="dir-line">
-        <button type="button" id="btnUp" title="Parent directory">↑</button>
-        <input id="inpDir" type="text" spellcheck="false" aria-label="Directory">
-      </div>
-      <ul id="dirList" class="dir-list"></ul>
-      <label for="inpPath">File(s) – comma separated for several GRAW files</label>
-      <input id="inpPath" type="text" spellcheck="false">
+      <h2>Open data set</h2>
+      <h3>Event lists <span id="dataSetDirs" class="ds-where"></span></h3>
+      <ul id="eventListSets" class="ds-list"></ul>
+      <h3>Runs</h3>
+      <div id="runDataSets" class="ds-runs"></div>
+      <h3>Other GRAW runs (no data set) <span id="runDirs" class="ds-where"></span></h3>
+      <div id="runSets" class="ds-runs"></div>
       <div class="dialog-buttons">
         <button value="cancel" formnovalidate>Cancel</button>
-        <button id="btnOpenConfirm" value="open">Open</button>
+        <button id="btnOpenConfirm" value="open" disabled>Open</button>
       </div>
     </form>
   </dialog>
+
+  <dialog id="recoHelpDialog">
+    <form method="dialog">
+      <h2>Manual reconstruction</h2>
+      <div class="help-text">
+        <p>The shown track (automatic reconstruction, or the track saved before) stays displayed and its
+          points are put in as if they were clicked. Correct them, or click new ones, then fit.</p>
+        <h3>Markers</h3>
+        <ul>
+          <li><b>Coloured squares</b> (dashed lines): the clicked points; they are movable (drag them).</li>
+          <li><b>Black dots</b> (dash-dotted line): the end points and vertex of the fitted track; they
+            are not movable.</li>
+          <li>After <b>Fit segments</b> both versions of the track are visible: the clicked one (its
+            lines turn white, semi-transparent) and the fitted one, which can differ (e.g. the fitted
+            vertex moves). Drag the squares and fit again to update it.</li>
+        </ul>
+        <h3>Clicking a point</h3>
+        <ul>
+          <li>Press <b>Add segment</b> (2-prong) / <b>Add track</b> (3-prong).</li>
+          <li>Click the point on one U/V/W projection: this sets its time (a vertical line marks it).</li>
+          <li>Click the same point on a second projection: the time of the first click is kept, the
+            coordinate in the third projection is calculated from the geometry.</li>
+          <li>Drag a point (coloured square) to correct it; the old fitted line disappears until the next fit.</li>
+        </ul>
+        <h3>Modes (Segment creation)</h3>
+        <ul>
+          <li><b>2-prong</b>: the first point is the common vertex, then one point at the end of each segment.</li>
+          <li><b>3-prong</b>: two points on each track (the second one at its end); the vertex is where the
+            track lines cross (white square). At least two tracks are needed.</li>
+        </ul>
+        <h3>Buttons</h3>
+        <ul>
+          <li><b>Fit segments</b>: fits the track to the charge and shows it (black dots: ends and vertex).
+            2-prong: alpha and carbon are fitted back-to-back (one straight line through the vertex), as in
+            the automatic reconstruction; the clicked vertex only sets where the line is split.</li>
+          <li><b>Clear track</b>: removes the points and the track, to start from scratch.</li>
+          <li><b>&#9654; &amp; Save</b>: saves the event as shown (with the checked event types); saving it
+            again replaces the earlier save. Switching manual reco off saves nothing and shows the
+            automatic reconstruction again.</li>
+        </ul>
+      </div>
+      <div class="dialog-buttons help-buttons">
+        <label><input type="checkbox" id="chkRecoHelpHide"> Do not show again in this session</label>
+        <button value="ok" autofocus>OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="stopped" class="stopped" hidden>
+    <p>The tpcWebGUI server has stopped. You can close this tab.</p>
+  </div>
 
   <script src="static/app.js"></script>
 </body>

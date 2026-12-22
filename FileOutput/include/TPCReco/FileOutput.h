@@ -31,7 +31,10 @@ public:
 
   void setRecoEvent(const Track3D & aRecTrack);
 
-  void update(std::shared_ptr<EventSourceBase> aEventSource);
+  // Fill TPCData (and MLData) with the current event of aEventSource and its reconstructed
+  // track, or with aRecoEvent when given (e.g. a track read from a file, input.recoEventFile).
+  // Event selection: see the PythonAnalysis README.
+  void update(std::shared_ptr<EventSourceBase> aEventSource, const Track3D *aRecoEvent = nullptr);
 
   void update(const eventraw::EventInfo & aEventInfoPtr,
               const Track3D & aRecoEventPtr);
@@ -49,10 +52,18 @@ public:
   bool findRecoEvent(const eventraw::EventInfo & aKey,
                      eventraw::EventInfo & aInfo, Track3D & aRecoEvent);
 
+  const std::string & getFileName() const { return myFileName; }
+
+  // Rewrites the closed file fileName so that TPCData keeps only the last entry of each event
+  // (run id, event id), in the order of these entries: an event saved again (e.g. from the GUI)
+  // replaces the earlier one. Other objects are copied unchanged. Returns the number of removed entries.
+  static long keepLastEntryPerEvent(const std::string & fileName);
+
 private:
   
   void close();
     
+  std::string myFileName;
   std::shared_ptr<TFile> myOutputFilePtr;
   std::map<std::string, std::shared_ptr<TTree>> myOutputTrees;
 

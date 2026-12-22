@@ -7,7 +7,8 @@ from tpc_utils import *
 ################################################################
 ################################################################
 def analyzeSingleBatch(runId, fileCSV, geometryFile, command,
-                       pressure=None, samplingRate=None, beamEnergy=None):
+                       pressure=None, samplingRate=None, beamEnergy=None, gainMapFile=None):
+    """gainMapFile: relative gain map g(X_DET) (input.gainMapFile; run metadata gain_map_file); None or "": no correction."""
 
     outputName = runId + ".out"
 
@@ -27,12 +28,15 @@ def analyzeSingleBatch(runId, fileCSV, geometryFile, command,
     arguments = ""
     arguments += " --input.geometryFile " + geometryFile 
     arguments += " --input.dataFile " + fileCSV 
+    if gainMapFile:
+        arguments += " --input.gainMapFile " + gainMapFile
     arguments += " --conditions.pressure " + str(pressure)
     arguments += " --conditions.samplingRate "+ str(samplingRate)
     arguments += " --beamParameters.energy " + str(beamEnergy)
     arguments += " --eventFilter.enabled true"
     arguments += " --eventFilter.maxChargeLowerBound 1000"
-  
+    arguments += " --output.recoTree true"  # TPCRecoData tree, needed by recoEventsAnalysis
+
     print("Running job id:",runId,"\nfor file(s):\n\t"+ fileCSV.replace(",","\n\t"))
     
     os.chdir(runId)
@@ -71,24 +75,19 @@ def runLoop(runs, procName, finalizeFunc):
     finalizeFunc()
 ################################################
 ################################################
-def runListLoop(runList, procName, finalizeFunc, procCount=3,
-                maxChunksPerRun=-1, maxChunks=-1):
-    """Process runs from a per-run metadata list (see readRunList).
+def runChunks(runList, maxChunksPerRun=-1, maxChunks=-1):
+    """Chunks (sets of 4 AsAd GRAW files) of the runs of a run list (see readRunList).
 
-    Each run is split into chunks of 4 AsAd files. Geometry, pressure,
-    sampling rate and beam energy are taken from the run list, not
-    from file or directory names. Incomplete chunks are skipped.
+    Yields (run, job id "<run_id>_<chunk>", comma separated GRAW files), in run order,
+    then chunk order. Runs without data on disk and incomplete chunks are skipped.
 
-    maxChunksPerRun: process at most this many chunks of each run
-                     (the first ones, in chunk order); -1 = all.
-    maxChunks:       process at most this many chunks in total; -1 = all.
+    maxChunksPerRun: at most this many chunks of each run (the first ones); -1 = all.
+    maxChunks:       at most this many chunks in total; -1 = all.
     """
-    command = "../../bin/"+procName
     nChunksTotal = 0
-
     for run in runList:
         if 0 <= maxChunks <= nChunksTotal:
-            break
+            return
         if not run["data_dir"]:
             print("No data on disk for run", run["run_id"], "- skipping.")
             continue
@@ -102,12 +101,24 @@ def runListLoop(runList, procName, finalizeFunc, procCount=3,
                 continue
             nChunksRun += 1
             nChunksTotal += 1
-            waintUnitilProcCount(procName, procCount)
-            runId = run["run_id"].replace(":", "-") + "_" + chunkId
-            analyzeSingleBatch(runId, fileCSV, run["geometry_file"], command,
-                               pressure=run["pressure_mbar"],
-                               samplingRate=run["sampling_MHz"],
-                               beamEnergy=run["beam_energy_MeV"])
+            yield run, run["run_id"].replace(":", "-") + "_" + chunkId, fileCSV
+################################################
+################################################
+def runListLoop(runList, procName, finalizeFunc, procCount=3,
+                maxChunksPerRun=-1, maxChunks=-1):
+    """Process runs from a per-run metadata list (see readRunList), one job per chunk.
+
+    Geometry, pressure, sampling rate and beam energy are taken from the run list, not
+    from file or directory names. For maxChunksPerRun and maxChunks see runChunks.
+    """
+    command = "../../bin/"+procName
+    for run, jobId, fileCSV in runChunks(runList, maxChunksPerRun, maxChunks):
+        waintUnitilProcCount(procName, procCount)
+        analyzeSingleBatch(jobId, fileCSV, run["geometry_file"], command,
+                           pressure=run["pressure_mbar"],
+                           samplingRate=run["sampling_MHz"],
+                           beamEnergy=run["beam_energy_MeV"],
+                           gainMapFile=run.get("gain_map_file"))
 
     waintUnitilProcCount(procName, 1)
     finalizeFunc()

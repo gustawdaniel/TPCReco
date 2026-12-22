@@ -3,7 +3,7 @@
 Automatic reconstruction of single-vertex events (α + recoil, single α, "dot") from the raw UVW
 strip data: from GRAW samples to a fitted `Track3D` with α and carbon segments, the charge in MeV
 and the dE/dx fit result. The main class is `TrackBuilder`. It is run by every application that
-reconstructs, for example `makeTrackTree` (ntuples), `tpcGUI` (reconstruction mode) and `tpcWriter`.
+reconstructs, for example `tpcReco` (ntuples), `tpcGUI` (reconstruction mode) and `tpcGRAW2ROOT`.
 
 The steps below are in processing order. For each step the table gives the code, the
 configuration options, and the files it reads. Options are written as `group.name`.
@@ -23,8 +23,9 @@ configuration options, and the files it reads. Options are written as `group.nam
   `reconstruction.tfModelPath`, ...) may be relative to the `resources` directory. They are looked up
   in the current directory, `$TPCRECO_RESOURCES`, the installed `resources` and the source-tree
   `resources` (`ConfigManager::resolveResourcePaths`).
-* **HIgS 2022 batch processing**: `Analysis/python/makeTrackTree.py` takes the runs from
-  `Analysis/python/HIgS_2022_runs.csv` (made from the logbooks by `makeRunList.py`) and starts one job
+* **HIgS 2022 batch processing**: `Analysis/python/runBatchJobs.py` takes the runs from
+  `resources/HIgS_2022_runs/` (one data-set JSON per run, made from the logbooks by
+  `makeRunList.py`; the same files are tpcWebGUI data sets) and starts one job
   per chunk (`Utilities/python/fileLoop.py`). Each job gets `--input.geometryFile`, `--input.dataFile`,
   `--conditions.pressure`, `--conditions.samplingRate`, `--beamParameters.energy`,
   `--eventFilter.enabled true` and `--eventFilter.maxChargeLowerBound 1000`.
@@ -43,8 +44,9 @@ GRAW samples ──► 1 geometry, run conditions
              ──► 9 gain map g(X_DET), per hit                 ─ only with input.gainMapFile
              ──► 10 dE/dx hypothesis fit (α / C+α, both orientations)  ─ tracks > 30 mm
              ──► 11 optional: other α–C orientation by R = Q/(G_raw E_dep)
+             ──► 11b optional: three-prong fit (split a segment whose width grows)
              ──► 12 charge → MeV (gain table)
-             ──► Track3D (makeTrackTree: trackTree ntuple)
+             ──► Track3D (tpcReco: trackTree ntuple)
 ```
 
 | # | Step | Code | Options | Files |
@@ -60,6 +62,8 @@ GRAW samples ──► 1 geometry, run conditions
 | 9 | Gain map | `GainMap`, `TrackSegment3D::getGainCorrection` | `input.gainMapFile` (default empty = off) | `resources/gainMap_HIgS2022_xDET.dat` |
 | 10 | dE/dx fit | `TrackBuilder::fitEventHypothesis`, `dEdxFitter` | `reconstruction.dEdxFitAttempts`, `reconstruction.dEdxFitMaxLossRatio`, `reconstruction.dEdxPhysicsConstraint`, `reconstruction.dEdxCarbonRangeMargin` | `resources/dEdx_corr_alpha_10MeV_CO2_250mbar.dat`, `resources/dEdx_corr_12C_5MeV_CO2_250mbar.dat` |
 | 11 | Orientation by R | `TrackBuilder::fitEventHypothesis`, `dEdxFitter::setOrientation` | `reconstruction.dEdxOrientationByR` (default off), `reconstruction.dEdxOrientationVertexWindow` | gain table |
+| 11a | Proton tag | `TrackBuilder::fitEventHypothesis` | `reconstruction.protonMaxChargeRatio` (default 0.4, 0 = off) | gain table |
+| 11b | Three-prong fit | `ThreeProngBuilder` | `reconstruction.threeProngFit` (default off), `reconstruction.threeProngWidthGrowthFactor`, `reconstruction.threeProngMaxLossRatio`, `reconstruction.threeProngMinProngAngle`, `reconstruction.threeProngMinProngSeparation` | – |
 | 12 | Charge → MeV | `GainTable`, `Track3D::getChargeEnergy` | `reconstruction.gainTableFile` (default `gainTable_HIgS2022.dat`) | `resources/gainTable_HIgS2022.dat` |
 
 ### 1. Geometry and run conditions
@@ -124,7 +128,7 @@ reconstructs on demand when it is called for such an event (e.g. by the `recoPro
 are its neighbours within ±`DeltaStrips` strips and ±`DeltaTimeCells` time cells ("envelope").
 
 The settings are the `hitFilter.recoClusterThreshold`, `hitFilter.recoClusterDeltaStrips` and
-`hitFilter.recoClusterDeltaTimeCells` options. `makeTrackTree` passes the configuration to the event at
+`hitFilter.recoClusterDeltaTimeCells` options. `tpcReco` passes the configuration to the event at
 the start of its event loop (`EventTPC::setHitFilterConfig`), as do the GUI (`HistoManager`) and
 `MLTree`. A program without that call uses the defaults of `EventTPC`: 35 ADC, ±2 strips, ±5 time
 cells (the same values as the HIgS JSON files). `hitFilter.recoClusterEnable` only switches the GUI
@@ -175,8 +179,18 @@ are where the charge profile drops below 5 % of its maximum (`Track3D::shrinkToH
 
 ### 9. Gain map (position-dependent gain)
 
-The relative gain of the readout plane depends on X_DET: +2.5 % in the centre, −5 % at
-|x| ≈ 150 mm (HIgS 2022, same in all setups).
+The relative gain of the readout plane depends on X_DET: +2–4 % around x ≈ 0–30 mm, −4 to −9 % at
+|x| ≳ 130 mm, and a 5 % dip in the central bin [−5, 5] mm (dead strip between the GEM HV sections).
+HIgS 2022 maps (Dec 2026): 33 bins of 10 mm over [−165, 165] mm, stat. and syst. uncertainty per bin
+in the files (syst. ≈ 1–1.4 % in the middle, up to 4–10 % at the edges).
+The previous 16 × 20 mm map is kept as `gainMap_HIgS2022_xDET_v1.dat`.
+**Per setup:** the maps of different setups (campaign × pressure) differ (cross-validated test in
+`WarsawTPC_Claude/code/gain_x_map_setups.py`), so the run data sets name the map of their setup, one per row
+of the gain table: `gainMap_HIgS2022_Apr130_xDET.dat`, `..._Apr190_xDET.dat`, `..._Apr250_xDET.dat` and
+`..._Aug130_xDET.dat` (`input.gainMapFile` and run metadata
+`gain_map_file`, written by `Analysis/python/makeRunList.py`, table `GAIN_MAP_FILES` keyed by campaign and
+pressure). `runBatchJobs.py` passes it to `tpcReco`; `tpcWebGUI` uses it when a data set is opened. The common
+map `gainMap_HIgS2022_xDET.dat` is kept for comparison.
 * **When:** after the 3D fit, so the geometric fit is not corrected.
 * **What:** each hit's charge is divided by g(x) at its 3D position on the fitted segment. This
   applies to the charge profile used by the dE/dx fit and to the integrated charge of the track.
@@ -185,7 +199,7 @@ The relative gain of the readout plane depends on X_DET: +2.5 % in the centre, �
 * **Defaults:** off unless `input.gainMapFile` is set; ignored for Monte Carlo input.
 
 File format: `x_lo x_hi g` per line, in mm, interpolated linearly between bin centres.
-Measurement: `WarsawTPC_Claude/code/gain_x_map.py`. The table in Step 12 was measured with the map
+Measurement: `WarsawTPC_Claude/code/gain_x_map_v2.py` (common), `gain_x_map_setups.py` (per setup). The table in Step 12 was measured with the map
 on, so use both together.
 
 ### 10. dE/dx hypothesis fit
@@ -215,9 +229,18 @@ Options:
 * `dEdxPhysicsConstraint` (default off): the recoil range is also fitted with the O16 → C12 + α
   and O18 → C14 + α kinematics, within ±`dEdxCarbonRangeMargin`, and the best of the three is kept.
 
-Known issue: in a bad fit (`dEdxFitLoss` ≈ 0.6–0.8 instead of ≈ 0.01), the vertex sits about 10 mm
-from the α end and the α Bragg peak is taken as the carbon. The restarts all begin from the same
-initial parameters, so they do not escape this minimum. Select good fits with `dEdxFitLoss < 0.1`.
+Known issue: in a bad fit, the vertex sits about 10 mm from the α end and the α Bragg peak is taken
+as the carbon. The restarts all begin from the same initial parameters, so they do not escape this
+minimum. Select good fits with `dEdxFitLoss < 0.005`.
+
+`dEdxFitLoss` (`dEdxFitter::getLoss()`) is the mean squared residual per fitted bin of the profile
+normalised to its maximum. On this scale good fits are ≈ 5·10⁻⁴ and wrong minima ≈ 2·10⁻². In the
+4f10e5d8 production the median for α + C events with R ≈ 1 is 3·10⁻⁴. `getRawLoss()` keeps the
+minimised sum.
+
+The scale changed in bdf7b181 (20 Nov 2026), so ntuples made before it use the old one. There,
+`dEdxFitLoss` is ≈ 0.01 for good fits and ≈ 0.6–0.8 for bad ones, and the cut was `dEdxFitLoss < 0.1`
+(≈ 0.005 on the new scale). An example is the 18 Nov ntuples from 2686a4a.
 
 ### 11. Other α–C orientation by R (optional, default off)
 
@@ -232,6 +255,81 @@ Both fits are written to the log ("dE/dx orientation by R").
 **Off by default.** On 150 events at 11.5 MeV it raised the bad fits from 12.8 % to 30.8 %. The
 refit adjusts its ranges until E_dep matches the charge, so R does not separate the orientations.
 R is still computed when a gain-table entry exists (`chargeRatio` leaf).
+
+### 11a. ¹⁶O(γ,p)¹⁵N proton tag
+
+Above E_γ = 12.13 MeV, ¹⁶O(γ,p)¹⁵N gives a proton whose track is as long as an α track, but it
+carries only about 0.27 of the α charge. The dE/dx fit takes it as α + ¹²C, with R ≈ 0.27 instead of ≈ 1.
+
+A fitted α + C track with 0 < R < `reconstruction.protonMaxChargeRatio` (default 0.4) is tagged:
+- the segment PIDs become `PROTON` + `NITROGEN_15`, so `eventType` = 12 in the `tpcReco` ntuple;
+- the vertex, the ends and the ranges stay those of the α + C fit;
+- the leaves `alphaRange`, `alphaEnergy`, `carbonRange` and `carbonEnergy` are 0;
+- the three-prong fit is not tried;
+- the log line "Fitted event hypothesis" ends with "tagged as proton + 15N".
+
+The tag needs a gain-table entry for the run, because without one R is not computed. Set the option to 0 to turn the tag off.
+
+The default threshold of 0.4 comes from the 4f10e5d8 production. There the R distribution of α + C events has a proton peak at 0.25–0.30 and an α peak at 0.95–1.0. Between them, at R = 0.35–0.45, the distribution is nearly empty. At 13.5 MeV about 80 % of all α + C events are below 0.6, almost all of them protons of about 70 mm.
+
+The tag means "not an α by its charge", not "certainly a proton". At 11.9 MeV, below the (γ,p) threshold, it also catches:
+- about 3 % of the events, with R ≈ 0.27, that are tracks of about 220 mm crossing the chamber;
+- about 4 % of the events, with R < 0.15, that are tracks of about 10 mm with almost no charge.
+
+Use the track length to separate these from (γ,p) protons.
+
+### 11b. Three-prong fit (optional, default off)
+
+With `reconstruction.threeProngFit = true`, a two-prong track is checked for a third prong
+(e.g. 12C → 3α), `ThreeProngBuilder`:
+1. **Width along the track:** for each segment and U/V/W projection, the charge-weighted RMS of
+   the hit distances from the segment, in 2 mm bins from the vertex (to 1.5 × the segment length).
+   The reference is the smallest median width of the two segments (one track).
+2. **Split:** a segment is split where its width exceeds `threeProngWidthGrowthFactor` (1.5) × the
+   reference and the reference + 0.5 mm, in 3 consecutive bins (+1 mm missed three-prong events
+   at 110 mbar, where the single-track width is only ~1.3 mm).
+3. **Branches in each projection:** the hits beyond the split, on that side of the vertex, are
+   histogrammed in angle about the 2D vertex. The two peaks give the branch directions, refined
+   by a two-line fit. With one peak the branches overlap in that projection, and only their common
+   line is used. Branch end: half maximum of the falling edge after the outermost peak of the
+   charge along the branch (not the higher overlap peak at the vertex).
+4. **3D ends:** least-squares fit of each end to its 2D ends (time and strip coordinate), for all
+   assignments of the 2D ends to the two branches, from all projections and from each projection
+   left out (e.g. a false branch along a noisy strip). Of the candidates with an RMS residual up
+   to 2.5 mm, the one whose prongs fit the hits of all projections best is used; this also
+   assigns branches that end at the same time. Only candidates whose prongs are separated by at least
+   `threeProngMinProngSeparation` (2) track widths in a raw image (the distance of the end of the
+   shorter prong from the other prong, divided by the single-track width, the median RMS across the
+   segment that is not split, in the same projection, the largest over U/V/W; independent of the
+   drift velocity and of the stretch of the time axis)
+   and not longer than 1.2 × the longest two-prong segment are considered (a branch along the
+   other segment fits well only because it shares its hits). The branch charge profile is cut
+   where the hits get 1.5 × wider than before the charge maximum (faint unrelated charge).
+5. **Refinement:** common vertex and three directions fitted (nearest-segment loss, as the clicked
+   track fit, plus (|Σp − balance| / `threeProngMomentumSigma`)², 30 MeV/c, momenta from the lengths); lengths: half maximum of the falling edge after the Bragg peak in each projection,
+   median over the projections (noise in one projection does not move the end).
+6. **Kept** if every two prongs are at least `threeProngMinProngAngle` (0.25 rad) apart in 3D
+   (human labels, 8.26 MeV: candidate median 0.83 rad for 3α, 0.21 rad for α+¹²C; the raw image
+   separation in track widths does not tell them apart, 3.6 vs 3.1: the ⁸Be alphas are short),
+   if the momentum imbalance |Σp − `beamParameters.momentumBalanceX/Y/Z`| (alpha momenta from the
+   prong lengths; balance 0 by default) is below `threeProngMaxMomentumImbalance` (40 MeV/c; 3α:
+   median 8 MeV/c, α+¹²C candidates 75 MeV/c), and if the nearest-segment hit loss is below `threeProngMaxLossRatio` (0.9) × the two-prong
+   loss, both computed over the hits within 10 mm of either track (hits far from both, e.g. a
+   noisy strip, would add the same amount to both and hide the improvement). The track then has
+   three `ALPHA` segments, longest first; R is not computed. In `tpcReco` the new `nSegments`
+   leaf is 3.
+7. **dE/dx, as for a clicked three-prong track** (`TrackBuilder::fitThreeProngdEdx`): alpha-only
+   fit of the charge profile of the longest prong from the vertex (`fitLongestSegmentdEdx`), the
+   prong extended by 30 % for the fit (the fitter limits the alpha range to the profile length);
+   the two shorter alphas are matched to that fit (`matchToLongestAlpha`), which gives their
+   lengths from dE/dx (`TrackBuilder::getThreeProngMatches`, shown by tpcWebGUI as for clicked
+   tracks). The track keeps its geometric lengths; its dE/dx fit loss (`dEdxFitLoss`) and the
+   diffusion of the longest segment are those of this fit (fit failed: the two-prong loss).
+
+Only tracks with two segments are checked (tracks shorter than 30 mm have no dE/dx fit and one
+segment). Tests: `Reconstruction/test/ThreeProngBuilder_tst.cpp` (synthetic events); on the first
+40 events of the HIgS 2026 8.26 MeV event list, 6 three-prong tracks. `ThreeProngBuilder::Settings::verbose`
+prints the width profiles, 2D branches and 3D candidates.
 
 ### 12. Charge → MeV (gain table)
 
@@ -249,7 +347,7 @@ drift voltage does not change the gain. It is produced by `WarsawTPC_Claude/code
 (section "Gain table for TPCReco") with the gain map on. At 11.5 MeV the median `chargeEnergy` is
 4.36 MeV, against E_γ + Q = 4.34 MeV.
 
-## Output (`makeTrackTree`)
+## Output (`tpcReco`)
 
 One entry per event with a track; the `trackTree` leaves are listed in
 `WarsawTPC_Claude/analysis/08_ntuples.md`.

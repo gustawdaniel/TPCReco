@@ -39,13 +39,25 @@
         "group": "input",
         "type": "string",
         "defaultValue": "",
-        "description": "Text file with events for tpcWebGUI, one per line: 'runId , entry , eventId' (comma or space separated, '#' starts a comment line). The arrows step through the listed events, opening the GRAW chunk of each run from input.eventListDataPath. Empty: no list.\nType: string"
+        "description": "Text file with events, one per line: 'runId , entry , eventId', 'runId , eventId' or 'eventId' (comma or space separated, '#' starts a comment line; entry = frame in the GRAW chunk). tpcWebGUI (needs all three fields): the arrows step through the listed events, opening the GRAW chunk of each run from input.eventListDataPath. tpcReco with input.dataFile: only the listed events of the run of the input files that are in them are reconstructed (events of other runs or chunks are skipped). tpcReco without input.dataFile (needs all three fields and input.eventListDataPath): every listed event is reconstructed, chunk by chunk, with the settings of the job for all runs; output TrackTree_<list file name>.root. tpcGRAW2ROOT without input.dataFile: the same, output <output.fileName>_<list file name>.root (with input.dataFile the list is not used). Empty: no list.\nType: string"
     },
     "eventListDataPath":{
         "group": "input",
         "type": "string",
         "defaultValue": "",
-        "description": "Directory with the GRAW files of the runs of input.eventList, searched with its subdirectories (one per DAQ day). Empty: the directory above the one of input.dataFile.\nType: string"
+        "description": "Directory with the GRAW files of the runs of input.eventList, searched with its subdirectories (one per DAQ day). tpcWebGUI, empty: the directory above the one of input.dataFile. Required by tpcReco and tpcGRAW2ROOT with input.eventList and without input.dataFile, and by tpcGRAW2ROOT with input.recoEventFile and without input.dataFile.\nType: string"
+    },
+    "dataSet":{
+        "group": "input",
+        "type": "string",
+        "defaultValue": "",
+        "description": "tpcGRAW2ROOT: data set JSON file, as the data sets of tpcWebGUI (web.dataSetDirs, e.g. resources/HIgS_<year>_runs/*.json): its input (input.dataFile of a run, or input.eventList with input.eventListDataPath) and its conditions, pedestal, hitFilter and beamParameters settings replace those of the configuration. Paths relative to the JSON file directory. Output name <output.fileName>_<data set file name>.root for an event list. Empty: no data set.\nType: string"
+    },
+    "recoEventFile":{
+        "group": "input",
+        "type": "string",
+        "defaultValue": "",
+        "description": "tpcGRAW2ROOT: ROOT file with reconstructed tracks (tree TPCData of tpcWebGUI / tpcGRAW2ROOT output, e.g. tracks clicked in tpcWebGUI, or TPCRecoData of tpcReco --output.recoTree), used instead of the automatic reconstruction; only events with a track in the file are written (TPCData and MLData). An event stored more than once: the last entry. The eventFilter is switched off. Without input.dataFile and input.eventList the events of this file are read from the GRAW files in input.eventListDataPath. Empty: tracks from the reconstruction.\nType: string"
     },
     "geometryFile":{
         "group": "input",
@@ -99,7 +111,7 @@
         "group": "output",
         "type": "bool",
         "defaultValue": false,
-        "description": "makeTrackTree: also write the reconstructed Track3D and EventInfo of each stored event to the tree TPCRecoData (branches RecoEvent, EventInfo) in the output file, for recoEventsAnalysis, rawTrackDiffusionAnalysis and other programs that read it.\nType: bool"
+        "description": "tpcReco: also write the reconstructed Track3D and EventInfo of each stored event to the tree TPCRecoData (branches RecoEvent, EventInfo) in the output file, for recoEventsAnalysis, rawTrackDiffusionAnalysis and other programs that read it.\nType: bool"
     },
     "autoSaveFrequency":{
         "group": "output",
@@ -153,7 +165,19 @@
         "group": "display",
         "type" : "bool",
         "defaultValue": false,
-        "description": "Switch for enabling developer set of histograms in GUI / makeTrackTree reconstruction mode.\nType: bool"
+        "description": "Switch for enabling developer set of histograms in GUI / tpcReco reconstruction mode. tpcWebGUI: rec hits with the fitted track, charge along the track and the width of the hits along each segment (three-prong fit); the panels of this mode can change between versions.\nType: bool"
+    },
+    "rawMode":{
+        "group": "display",
+        "type" : "bool",
+        "defaultValue": false,
+        "description": "tpcWebGUI, OFFLINE: show the raw data (U/V/W and time projections, no filter) instead of the default display (rec hits with the fitted track, charge along the track, track on the readout plane, reconstruction printout). ONLINE always shows the raw data.\nType: bool"
+    },
+    "mlPointsFile":{
+        "group": "display",
+        "type" : "string",
+        "defaultValue": "",
+        "description": "Text file with points of a network reconstruction, one event per line: runId eventId, then x y z [mm] of the vertex and of each track end. Shown in the devel mode as magenta diamonds on the U, V, W projections.\nType: string"
     },
     "technicalMode":{
         "group": "display",
@@ -191,11 +215,71 @@
         "defaultValue": 506,
         "description": "Signal time cell range - maximal value.\nType: int"
     },
+    "commonMode":{
+        "group": "pedestal",
+        "type": "bool",
+        "defaultValue": false,
+        "description": "Second pass of the pedestal subtraction (before quietCells): per AGET chip and time cell the FPN average is replaced by the median of the chip's quiet strips (no cell above commonModeThreshold, more than commonModeMinDistance strips from a signal strip of the same direction). Chips with fewer than commonModeMinStrips quiet strips: median common mode of the other chips of the AsAd (else of the paired AsAd) plus commonModeKappa x the chip's summed signal; without such chips the FPN subtraction is kept. Removes the crosstalk inside the chips and the inverted copy of the other AsAd pair carried by the FPN channels (WarsawTPC_Claude/code/11_crosstalk.ipynb, section 12).\nType: bool"
+    },
+    "commonModeThreshold":{
+        "group": "pedestal",
+        "type": "float",
+        "defaultValue": 35,
+        "description": "commonMode: a channel with any cell above this value [ADC] after the first pass is a signal channel.\nType: float"
+    },
+    "commonModeMinDistance":{
+        "group": "pedestal",
+        "type": "int",
+        "defaultValue": 10,
+        "description": "commonMode: quiet strips are more than this number of strips from the nearest signal strip of the same direction (strip numbers, all sections together).\nType: int"
+    },
+    "commonModeMinStrips":{
+        "group": "pedestal",
+        "type": "int",
+        "defaultValue": 8,
+        "description": "commonMode: minimal number of quiet strips of a chip for its own common mode; otherwise the AsAd fallback.\nType: int"
+    },
+    "commonModeKappa":{
+        "group": "pedestal",
+        "type": "float",
+        "defaultValue": 0.00135,
+        "description": "commonMode: crosstalk of a chip covered by the track, as a fraction of the chip's summed signal channels (HIgS 2022: 1.34 / 1.30 / 1.43e-3 at 130 / 190 / 250 mbar).\nType: float"
+    },
+    "quietCells":{
+        "group": "pedestal",
+        "type": "bool",
+        "defaultValue": false,
+        "description": "Second pass of the pedestal subtraction: the pedestal of each channel is corrected by the mean of its cells away from the signal (see quietThreshold, quietMaskStrips, quietMaskCells, quietMinCells).\nType: bool"
+    },
+    "quietThreshold":{
+        "group": "pedestal",
+        "type": "float",
+        "defaultValue": 35,
+        "description": "quietCells: cells above this value [ADC] after the first pass mark the signal.\nType: float"
+    },
+    "quietMaskStrips":{
+        "group": "pedestal",
+        "type": "int",
+        "defaultValue": 3,
+        "description": "quietCells: the signal mask is extended by this number of strips on both sides.\nType: int"
+    },
+    "quietMaskCells":{
+        "group": "pedestal",
+        "type": "int",
+        "defaultValue": 20,
+        "description": "quietCells: the signal mask is extended by this number of time cells on both sides.\nType: int"
+    },
+    "quietMinCells":{
+        "group": "pedestal",
+        "type": "int",
+        "defaultValue": 100,
+        "description": "quietCells: minimal number of quiet cells of a channel; otherwise the pedestal of the pedestal cells is kept.\nType: int"
+    },
     "recoClusterEnable":{
         "group": "hitFilter",
         "type" : "bool",
         "defaultValue": false,
-        "description": "Switch for enabling hit clustering in 2D charge maps in GUI / makeTrackTree reconstruction mode.\nType: bool"
+        "description": "Switch for enabling hit clustering in 2D charge maps in GUI / tpcReco reconstruction mode.\nType: bool"
     },
     "recoClusterThreshold":{
         "group": "hitFilter",
@@ -298,6 +382,24 @@
         "type" : "float",
         "defaultValue" : 0.0,
         "description" : "LAB gamma beam energy [MeV].\nType: float"
+    },
+    "momentumBalanceX":{
+        "group":"beamParameters",
+        "type" : "float",
+        "defaultValue" : 0.0,
+        "description" : "Three-prong fit: expected sum of the momenta of the three alphas, X component [MeV/c], detector coordinates (the beam momentum; 0: decay at rest).\nType: float"
+    },
+    "momentumBalanceY":{
+        "group":"beamParameters",
+        "type" : "float",
+        "defaultValue" : 0.0,
+        "description" : "Three-prong fit: expected sum of the momenta of the three alphas, Y component [MeV/c], detector coordinates (the beam momentum; 0: decay at rest).\nType: float"
+    },
+    "momentumBalanceZ":{
+        "group":"beamParameters",
+        "type" : "float",
+        "defaultValue" : 0.0,
+        "description" : "Three-prong fit: expected sum of the momenta of the three alphas, Z component [MeV/c], detector coordinates (the beam momentum; 0: decay at rest).\nType: float"
     },
     "input":{
         "group":"recoDiff",
@@ -430,6 +532,12 @@
 	},
         "description" : "NOT IMPLEMENTED YET! Ptree to enable special plots, Track3D dumping for events passing 2-prong Oxygen-16 elliptic cut in Ekin_CMS(Alpha) x Ekin_CMS(Carbon) phase space.\nType: ptree"
     },
+    "enabled":{
+        "group":"reconstruction",
+        "type" : "bool",
+        "defaultValue" : true,
+        "description" : "Reconstruct the events (TrackBuilder). false: no TrackBuilder is made (no TensorFlow model is loaded) and no event is reconstructed, e.g. to loop over the events and dump the charge maps (tpcGRAW2ROOT, raw-data analyses); the tracks are empty and eventFilter.recoProngs is switched off. Ignored by tpcGUI and tpcWebGUI (always on) and by rawSignalAnalysis and tpcNoiseEstimator (always off); tpcReco and makeMCTrackTree stop with an error.\nType: bool"
+    },
     "tfModelPath":{
         "group":"reconstruction",
         "type" : "string",
@@ -441,6 +549,48 @@
         "type" : "string",
         "defaultValue" : "gainTable_HIgS2022.dat",
         "description" : "Charge gain per setup (lines: run_first run_last pressure_mbar G_cal G_raw; run ID YYYYMMDDhhmmss). G_cal converts the track charge to MeV (chargeEnergy); G_raw gives R = Q/(G_raw E_dep) used to choose the alpha-C orientation of the dE/dx fit. Measured with the gain map on. Empty or no matching row: no conversion, no R selection.\nType: string"
+    },
+    "threeProngFit":{
+        "group":"reconstruction",
+        "type" : "bool",
+        "defaultValue" : false,
+        "description" : "After the two-prong fit, look for a third prong (ThreeProngBuilder): a segment whose track width grows after the vertex, whose charge profile across the track has a dip, or with two branches about the vertex, is split into two branches, found in the U/V/W projections and combined in 3D. The three-prong track (three alphas) replaces the two-prong one if the prongs are not parallel (threeProngMinProngAngle) and it describes the hits better (threeProngMaxLossRatio). See Reconstruction/README.md.\nType: bool"
+    },
+    "threeProngWidthGrowthFactor":{
+        "group":"reconstruction",
+        "type" : "double",
+        "defaultValue" : 1.5,
+        "description" : "Three-prong fit: a segment is split where its width exceeds this factor x the single-track width (and the width + 1 mm) in 3 consecutive 2 mm bins.\nType: double"
+    },
+    "threeProngMaxLossRatio":{
+        "group":"reconstruction",
+        "type" : "double",
+        "defaultValue" : 0.9,
+        "description" : "Three-prong fit: the three-prong track is kept if its nearest-segment hit loss is below this fraction of the loss of the two-prong track refitted with the same freedom (and the prongs are not parallel, see threeProngMinProngAngle).\nType: double"
+    },
+    "threeProngMinProngAngle":{
+        "group":"reconstruction",
+        "type" : "double",
+        "defaultValue" : 0.25,
+        "description" : "Three-prong fit: smallest 3D angle [rad] between two of the three prongs for the three-prong track to be kept.\nType: double"
+    },
+    "threeProngMaxMomentumImbalance":{
+        "group":"reconstruction",
+        "type" : "double",
+        "defaultValue" : 40.0,
+        "description" : "Three-prong fit: the three-prong track is kept only if |sum of the alpha momenta - beamParameters.momentumBalance| [MeV/c] is below this (momenta from the prong lengths). HIgS 2026 8.26 MeV: quartiles 4/8/12 MeV/c for three alphas, 17/75/120 MeV/c for alpha + carbon events. <= 0: no cut.\nType: double"
+    },
+    "threeProngMomentumSigma":{
+        "group":"reconstruction",
+        "type" : "double",
+        "defaultValue" : 30.0,
+        "description" : "Three-prong fit: momentum balance in the refinement of three prongs: (|sum of the alpha momenta - beamParameters.momentumBalance| / this)^2 [mm^2] is added to the hit loss; momenta from the prong lengths (alpha range in the gas). <= 0: no constraint.\nType: double"
+    },
+    "threeProngMinProngSeparation":{
+        "group":"reconstruction",
+        "type" : "double",
+        "defaultValue" : 2.0,
+        "description" : "Three-prong fit: end candidates are used only if every two prongs are separated by at least this many single-track widths in a raw image (distance of the end of the shorter prong from the other prong divided by the track width in the same projection, the largest over U/V/W); a branch along a track only absorbs its width.\nType: double"
     },
     "dEdxOrientationByR":{
         "group":"reconstruction",
@@ -472,6 +622,66 @@
         "defaultValue" : 1.0,
         "description" : "Bins with charge at or below this value [ADC] are never added to the clean cluster.\nType: double"
     },
+    "deconvolutionEnable":{
+        "group":"reconstruction",
+        "type" : "bool",
+        "defaultValue" : false,
+        "description" : "Richardson-Lucy deconvolution of the clean cluster (ImageDeconvolver) before the track fit: removes the diffusion and AGET shaping response read from deconvolutionResponseFile. The image becomes narrower and earlier in time by the mean AGET delay (~2 mm at 232 ns, 25 MHz, 0.646 cm/us).\nType: bool"
+    },
+    "deconvolutionResponseFile":{
+        "group":"reconstruction",
+        "type" : "string",
+        "defaultValue" : "",
+        "description" : "StripResponseModel_*.root file (StripResponseCalculator) with the response for the sampling rate, drift velocity and AGET peaking time of the data. The strip and time kernels are its h_respXY_* and h_respZ_* histograms averaged over the charge position. A relative path is also searched in the resources directory. resources/ has StripResponseModel_7x50x14_S25MHz_V0.646cmus_T0.5mm_L0.8mm_P232ns.root for HIgS 2022 at 190 mbar, 3332 V, 25 MHz (the MC digitizer response).\nType: string"
+    },
+    "deconvolutionStopEps":{
+        "group":"reconstruction",
+        "type" : "double",
+        "defaultValue" : 0.02,
+        "description" : "Deconvolution stops when the rms residual |response*image - data| improves by less than this fraction per iteration.\nType: double"
+    },
+    "deconvolutionMaxIterations":{
+        "group":"reconstruction",
+        "type" : "int",
+        "defaultValue" : 300,
+        "description" : "Maximal number of Richardson-Lucy iterations.\nType: int"
+    },
+    "deconvolutionTargetSigmaTime":{
+        "group":"reconstruction",
+        "type" : "double",
+        "defaultValue" : 1.0,
+        "description" : "Sigma [time bins] of the Gaussian smoothing applied after the deconvolution (target resolution).\nType: double"
+    },
+    "deconvolutionTargetSigmaStrip":{
+        "group":"reconstruction",
+        "type" : "double",
+        "defaultValue" : 0.5,
+        "description" : "Sigma [strip bins] of the Gaussian smoothing applied after the deconvolution (target resolution).\nType: double"
+    },
+    "deconvolutionExtraSigmaTimeMM":{
+        "group":"reconstruction",
+        "type" : "double",
+        "defaultValue" : 0.0,
+        "description" : "Additional Gaussian spread [mm] along the time (drift) axis added to the deconvolution response, e.g. the longitudinal drift diffusion D_L*sqrt(d) at a typical drift distance d (not in the StripResponseModel file; HIgS 2022, 190 mbar, beam at d~9.7 cm: 0.62 mm). 0: none.\nType: double"
+    },
+    "deconvolutionExtraSigmaStripMM":{
+        "group":"reconstruction",
+        "type" : "double",
+        "defaultValue" : 0.0,
+        "description" : "Additional Gaussian spread [mm] across the strips added to the deconvolution response, e.g. the transverse drift diffusion D_T*sqrt(d). 0: none.\nType: double"
+    },
+    "deconvolutionZeroFraction":{
+        "group":"reconstruction",
+        "type" : "double",
+        "defaultValue" : 0.01,
+        "description" : "Bins of the deconvolved image below this fraction of its maximum are set to 0.\nType: double"
+    },
+    "protonMaxChargeRatio":{
+        "group":"reconstruction",
+        "type" : "double",
+        "defaultValue" : 0.4,
+        "description" : "An alpha + carbon fit with 0 < R < this value, R = Q/(G_raw E_dep), is tagged as 16O(gamma,p)15N: segment PIDs PROTON + NITROGEN_15 (tpcReco eventType 12). A proton of alpha-like range has R ~ 0.27. Needs a gain table entry for the run; 0: off.\nType: double"
+    },
     "dEdxOrientationVertexWindow":{
         "group":"reconstruction",
         "type" : "double",
@@ -501,6 +711,30 @@
         "type" : "float",
         "defaultValue" : 0.1,
         "description" : "Relative margin of the carbon range around the value from the physics constraint (dEdxPhysicsConstraint).\nType: float"
+    },
+    "tfOutputOp":{
+        "group":"reconstruction",
+        "type" : "string",
+        "defaultValue" : "StatefulPartitionedCall_1",
+        "description" : "Name of the output operation of the TensorFlow SavedModel graph.\nType: string"
+    },
+    "mlLogPoints":{
+        "group":"reconstruction",
+        "type" : "bool",
+        "defaultValue" : false,
+        "description" : "Print one MLHOOK line per ML call: vertex, alpha end and carbon end in mm.\nType: bool"
+    },
+    "mlSeed":{
+        "group":"reconstruction",
+        "type" : "bool",
+        "defaultValue" : true,
+        "description" : "Use the ML vertex -> alpha end direction as the 3D line seed when an ML model is loaded.\nType: bool"
+    },
+    "mlVertexConstraint":{
+        "group":"reconstruction",
+        "type" : "bool",
+        "defaultValue" : true,
+        "description" : "Use the ML carbon length as the vertex constraint of the dE/dx fit when an ML model is loaded.\nType: bool"
     },
     "inputDim":{
         "group":"reconstruction",
@@ -532,6 +766,12 @@
         "defaultValue": "",
         "description": "Access token required by tpcWebGUI from the browsers. Empty: a random token is generated at start-up when the server accepts remote connections (the URL with the token is printed); no token for 127.0.0.1.\nType: string"
     },
+    "accessTokenValidUntil":{
+        "group": "web",
+        "type": "string",
+        "defaultValue": "",
+        "description": "Expiry of the tpcWebGUI access token, local time YYYY-MM-DDTHH:MM (or YYYY-MM-DD); after it all requests get HTTP 401 and the browser cookie expires. Empty: no expiry. Use with a fixed web.accessToken to keep the same URL over restarts.\nType: string"
+    },
     "documentRoot":{
         "group": "web",
         "type": "string",
@@ -543,5 +783,107 @@
         "type": "string",
         "defaultValue": "",
         "description": "URL path prefix under which tpcWebGUI serves the GUI, e.g. /tpcgui when a reverse proxy (Kubernetes ingress) forwards https://host/tpcgui/ unchanged. Empty: the GUI is at /.\nType: string"
+    },
+    "dataSetDirs":{
+        "group": "web",
+        "type": "string",
+        "defaultValue": "",
+        "description": "Directories (comma separated) with the data-set JSON files of the Open dialog of tpcWebGUI. A data set: name, description, an event list (input.eventList, input.eventListDataPath) or a run (input.dataFile, e.g. made by Analysis/python/makeRunList.py), and its settings: input.geometryFile, conditions, pedestal, hitFilter, beamParameters. Relative paths are relative to the JSON file.\nType: string"
+    },
+    "grawDataDirs":{
+        "group": "web",
+        "type": "string",
+        "defaultValue": "",
+        "description": "Data directories (comma separated) scanned for the GRAW runs without a data set in the Open dialog of tpcWebGUI (the directory and its subdirectories, one level). Empty: input.eventListDataPath, or the directory above the one of the input files.\nType: string"
+    },
+    "noiseRunFile":{
+        "group": "noiseEstimator",
+        "type": "string",
+        "defaultValue": "",
+        "description": "Run data-set JSON (resources/HIgS_<year>_runs/<run>.json): tpcNoiseEstimator takes input.dataFile and input.geometryFile from it and writes its results into the noise block of the file. Empty: input.dataFile and input.geometryFile, no run file update.\nType: string"
+    },
+    "noiseEvents":{
+        "group": "noiseEstimator",
+        "type": "int",
+        "defaultValue": 3000,
+        "description": "Number of events used by tpcNoiseEstimator, drawn at random from all entries of the run (all chunks, see noiseAllChunks); <= 0 or more than the run has: all.\nType: int"
+    },
+    "noiseAllChunks":{
+        "group": "noiseEstimator",
+        "type": "bool",
+        "defaultValue": true,
+        "description": "tpcNoiseEstimator: use all chunks of the run (found next to the input files); false: the input files only.\nType: bool"
+    },
+    "noiseSeed":{
+        "group": "noiseEstimator",
+        "type": "int",
+        "defaultValue": 1,
+        "description": "tpcNoiseEstimator: seed of the random event selection.\nType: int"
+    },
+    "noiseThreshold":{
+        "group": "noiseEstimator",
+        "type": "float",
+        "defaultValue": 35.0,
+        "description": "tpcNoiseEstimator: a strip number (all sections) with a cell above this charge [ADC] is hot (signal).\nType: float"
+    },
+    "noiseMaskStrips":{
+        "group": "noiseEstimator",
+        "type": "int",
+        "defaultValue": 8,
+        "description": "tpcNoiseEstimator: channels within this number of strips of a hot strip number (same direction) are not used.\nType: int"
+    },
+    "noiseMaxLag":{
+        "group": "noiseEstimator",
+        "type": "int",
+        "defaultValue": 100,
+        "description": "tpcNoiseEstimator: largest time lag [cells] of the measured autocovariance.\nType: int"
+    },
+    "noiseShortLags":{
+        "group": "noiseEstimator",
+        "type": "int",
+        "defaultValue": 40,
+        "description": "tpcNoiseEstimator: lags [cells] of the short (filtered) part of the noise model; the autocovariance above the offset is tapered to zero over its last 10 lags.\nType: int"
+    },
+    "noiseOffsetLagMin":{
+        "group": "noiseEstimator",
+        "type": "int",
+        "defaultValue": 40,
+        "description": "tpcNoiseEstimator: the per-channel offset variance of the noise model is the mean autocovariance at lags [noiseOffsetLagMin, noiseOffsetLagMax].\nType: int"
+    },
+    "noiseOffsetLagMax":{
+        "group": "noiseEstimator",
+        "type": "int",
+        "defaultValue": 75,
+        "description": "tpcNoiseEstimator: see noiseOffsetLagMin.\nType: int"
+    },
+    "noiseKernelTaps":{
+        "group": "noiseEstimator",
+        "type": "int",
+        "defaultValue": 30,
+        "description": "tpcNoiseEstimator: half length K of the FIR kernel of the noise model (K + 1 taps).\nType: int"
+    },
+    "noiseOutputDir":{
+        "group": "noiseEstimator",
+        "type": "string",
+        "defaultValue": ".",
+        "description": "tpcNoiseEstimator: directory of Noise_<run>.json (distributions) and NoiseReport_<run>.ipynb (report).\nType: string"
+    },
+    "noiseUpdateRunFile":{
+        "group": "noiseEstimator",
+        "type": "bool",
+        "defaultValue": true,
+        "description": "tpcNoiseEstimator: write the noise block (summary and the TPCNoiseGenerator configuration) into noiseRunFile.\nType: bool"
+    },
+    "noisePathMap":{
+        "group": "noiseEstimator",
+        "type": "string",
+        "defaultValue": "",
+        "description": "tpcNoiseEstimator: prefix replacements for the data files of the run JSON, old=new[,old2=new2] (e.g. on another host).\nType: string"
+    },
+    "noiseExecuteReport":{
+        "group": "noiseEstimator",
+        "type": "bool",
+        "defaultValue": true,
+        "description": "tpcNoiseEstimator: execute the report notebook with jupyter nbconvert.\nType: bool"
     }
 }

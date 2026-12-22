@@ -15,13 +15,14 @@ class WebGUIController;
 ///  - GET  /api/status       JSON: file, event and widget state
 ///  - GET  /api/view         JSON: status + plot panels of the current event
 ///  - POST /api/command      JSON command {"cmd": ...}; reply {"ok", "error", "view"}
-///  - GET  /api/ls?dir=...   JSON: directory listing for the "Open file" dialog
+///  - GET  /api/datasets      JSON: data sets (GRAW runs, event lists) for the "Open" dialog
 ///  - WS   /ws               server push: "update" when the event shown has changed
 ///                           (ONLINE mode, or a command sent from another browser)
 ///
 /// Access control: when an access token is set, every request needs it, either as the
 /// "token" URL parameter (the first page load: http://host:port/?token=...) or as the
-/// cookie set by the server on that first load.
+/// cookie set by the server on that first load. With an expiry time (setAccessTokenExpiry)
+/// the token, and the cookie, stop working at that time.
 ///
 /// All controller calls are serialised with a mutex.
 class WebGUIServer {
@@ -36,7 +37,12 @@ public:
 
   ~WebGUIServer();
 
-  /// Runs the server; returns on SIGINT/SIGTERM (Ctrl+C on the command line).
+  /// Expiry of the access token, local time "YYYY-MM-DDTHH:MM" (or "YYYY-MM-DD HH:MM", or
+  /// "YYYY-MM-DD" = 00:00); empty: no expiry. Throws std::invalid_argument for other formats.
+  void setAccessTokenExpiry(const std::string & localTime);
+
+  /// Runs the server; returns when a browser sends the "exit" command (Exit button) or on
+  /// SIGINT/SIGTERM (Ctrl+C on the command line).
   void run(const std::string & address, int port);
 
   /// Loads new GRAW files in ONLINE mode (called from the DirectoryWatch thread)

@@ -2,7 +2,7 @@
 
 The ML datasets are made in two steps:
 
-1. `tpcWriter` (C++) reads MC or GRAW data, runs the reconstruction and writes a ROOT file with
+1. `tpcGRAW2ROOT` (C++) reads MC or GRAW data, runs the reconstruction and writes a ROOT file with
    the flat `MLData` tree,
 2. `mltree_tfrecord.py` (Python) converts the `MLData` trees to TFRecord files.
 
@@ -10,23 +10,51 @@ TensorFlow is needed only to read the TFRecord files (training, evaluation).
 
 ### 1. Create ROOT files
 
-Add `--output.mlTree true` to the `tpcWriter` command. The applications can be run from any
+Add `--output.mlTree true` to the `tpcGRAW2ROOT` command. The applications can be run from any
 directory (see the main [README](../README.md)); `<build>` below is the build/installation directory.
 
-MC events (1000 events from the generator configured in `config_Writer_MC.json`):
+MC events (1000 events from the generator configured in `config_GRAW2ROOT_MC.json`):
 
 ```Bash
-<build>/bin/tpcWriter <build>/config/config_Writer_MC.json --input.readNEvents 1000 --output.mlTree true
+<build>/bin/tpcGRAW2ROOT <build>/config/config_GRAW2ROOT_MC.json --input.readNEvents 1000 --output.mlTree true
 ```
 
 Real data, e.g. one chunk of GRAW files (one file per AsAd board):
 
 ```Bash
-<build>/bin/tpcWriter <build>/config/config_Writer_Data.json --output.mlTree true \
+<build>/bin/tpcGRAW2ROOT <build>/config/config_GRAW2ROOT_Data.json --output.mlTree true \
    --input.geometryFile geometry_ELITPC_130mbar_1372Vdrift_25MHz.dat \
    --input.dataFile $( <build>/bin/grawls --input 20220825083549 --chunk 0 --separator "," \
                        --directory /path/to/20220825_extTrg_CO2_130mbar --ms 1000 ) \
    --output.fileName RecoEvent_2022-08-25T08-35-49_0000.root
+```
+
+A data set JSON (the data sets of `tpcWebGUI`: a run, or an event list with its settings, e.g.
+`resources/HIgS_2026_runs/*.json` made by `makeRunList.py`) gives the input and the
+`conditions`, `pedestal`, `hitFilter`, `beamParameters` settings. The events of an event list are read
+chunk by chunk from the GRAW files in `input.eventListDataPath`; the output is
+`<output.fileName>_<data set name>.root` when `output.fileName` has no `.root` suffix
+(`config_GRAW2ROOT_Data.json` sets a full name, and an event filter for two prong events):
+
+```Bash
+<build>/bin/tpcGRAW2ROOT <build>/config/config_GRAW2ROOT_Data.json --output.mlTree true \
+   --input.dataSet /path/to/HIgS_2026_8.26MeV.json --output.fileName MLData
+```
+
+`--input.eventList` with `--input.eventListDataPath` (and without `--input.dataFile`) works the same
+without a data set.
+
+Tracks from a file instead of the automatic reconstruction, e.g. the tracks clicked in `tpcWebGUI`
+(its output `TPCReco_*.root`), with `--input.recoEventFile`: only the events with a track in that file
+are written, the last entry of an event stored more than once; the `eventFilter` is switched off.
+The hits are read from the GRAW files:
+of the data set or event list, or, without them, the events of the file are looked up in
+`input.eventListDataPath`:
+
+```Bash
+<build>/bin/tpcGRAW2ROOT <build>/config/config_GRAW2ROOT_Data.json --output.mlTree true \
+   --input.dataSet /path/to/HIgS_2026_8.26MeV.json --input.recoEventFile TPCReco_clicked.root \
+   --output.fileName MLData_clicked
 ```
 
 The output file contains two trees with the same events:
@@ -51,18 +79,20 @@ Hits are selected with `--output.mlHitFilter`:
 The filters work per strip section: for a strip divided into sections, only the sections passing
 the filter contribute to the merged hit.
 
-Event selection: for MC `tpcWriter` writes only events with two or three generated track segments
+Event selection: for MC `tpcGRAW2ROOT` writes only events with two or three generated track segments
 (two and three prong events) and with the ends of all segments inside the fiducial volume
 (|x| < 140 mm, |y| < 90 mm, |z| < drift cage limit − 5 mm). For data it writes all events with at
-least one reconstructed segment (also one segment events: single tracks, dots). A missing segment is
-filled with zeros in the target; use `n_reco_segments` (`keep_info=True`) to tell it apart. The automatic reconstruction currently returns two segments.
+least one reconstructed segment (also one segment events: single tracks, dots), and all events if the
+reconstruction is off (`--reconstruction.enabled false`). A missing segment is filled with zeros in the
+target; use `n_reco_segments` (`keep_info=True`) to tell it apart. The automatic reconstruction returns
+two segments (two or three with `--reconstruction.threeProngFit true`).
 The `eventFilter` settings of the configuration apply as well (`--eventFilter.enabled false` to switch it off).
 
 Size: for real data the `MLData` tree with the `threshold` filter takes about 0.02 MB/event.
 The biggest `TPCData` branches are not needed for the ML datasets: the charge map and the dense
 `myChargeArray` of `Event` (about 1 MB/event), and the hit histograms stored with every track segment.
 The default of `output.disabledBranches` switches off the charge map and `myChargeArray`, but the
-`config_Writer_*.json` files set it to an empty list and write all branches. Switch the big
+`config_GRAW2ROOT_*.json` files set it to an empty list and write all branches. Switch the big
 branches off with (wildcards are needed to match the sub-branches):
 
 ```Bash

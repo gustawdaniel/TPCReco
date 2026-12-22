@@ -6,38 +6,63 @@
 #include "TPCReco/GeometryTPC.h"
 #include "TPCReco/CommonDefinitions.h"
 #include "TPCReco/ManualRecoTool.h"
+#include "TPCReco/TwoProngRecoTool.h"
+#include "TPCReco/ThreeProngRecoTool.h"
 
 using definitions::projection_type;
 
 /////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////
-void ManualRecoTool::reset(bool isRecoModeOn){
+std::unique_ptr<ManualRecoTool> ManualRecoTool::create(Mode aMode){
 
-  myTimeLines.clear();
-  resetMarkers(true);
-  for(auto & item: mySegments) item.clear();
-  if(!isRecoModeOn) addEnabled = fitEnabled = clearEnabled = false;
+  if(aMode==Mode::ThreeProng) return std::make_unique<ThreeProngRecoTool>();
+  return std::make_unique<TwoProngRecoTool>();
 }
 /////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////
-void ManualRecoTool::resetMarkers(bool force){
+std::string ManualRecoTool::modeName(Mode aMode){
 
+  return aMode==Mode::ThreeProng ? "3prong" : "2prong";
+}
+/////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////
+std::optional<ManualRecoTool::Mode> ManualRecoTool::modeFromName(const std::string & name){
+
+  if(name=="2prong") return Mode::TwoProng;
+  if(name=="3prong") return Mode::ThreeProng;
+  return std::nullopt;
+}
+/////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////
+void ManualRecoTool::reset(bool isRecoModeOn){
+
+  myPoints.clear();
+  myTimeLines.clear();
   for(auto & item: myMarkers) item.reset();
   myFirstMarker.reset();
-  if(force || isLastSegmentComplete(projection_type::DIR_U)){
-    acceptPoints = false;
-    addEnabled = true;
-    clearEnabled = true;
-    fitEnabled = !force;
+  myFirstDir = -1;
+  isEnabled = isRecoModeOn;
+  acceptPoints = false;
+  isChanged = false;
+  pointsChanged();
+}
+/////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////
+void ManualRecoTool::setPoints(const std::vector<Point3P> & points){
+
+  reset(isEnabled);
+  for(const auto & aPoint: points){
+    myPoints.push_back({aPoint, {projection_type::DIR_U, projection_type::DIR_V}});
+    myTimeLines.push_back({aPoint.at(projection_type::DIR_U).x, int(myTimeLines.size())+1});
   }
+  pointsChanged();
 }
 /////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////
 void ManualRecoTool::addSegment(){
 
+  if(!isEnabled) return;
   acceptPoints = true;
-  addEnabled = false;
-  fitEnabled = false;
 }
 /////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////
@@ -50,7 +75,7 @@ std::optional<double> ManualRecoTool::getFixedTime() const {
 /////////////////////////////////////////////////////////
 bool ManualRecoTool::hasClickedPoints() const {
 
-  for(const auto & item: mySegments) if(!item.empty()) return true;
+  if(isChanged && !myPoints.empty()) return true;
   for(const auto & item: myMarkers) if(item) return true;
   return false;
 }
@@ -61,81 +86,60 @@ bool ManualRecoTool::click(int iDir, double x, double y){
   if(!acceptPoints) return false;
   if(iDir<projection_type::DIR_U || iDir>projection_type::DIR_W || myMarkers.at(iDir)) return false;
 
-  // mark the clicked time on the charge vs time panel
-  if(!myFirstMarker) myTimeLines.push_back({x, int(myTimeLines.size())+1});
-
-  if(myFirstMarker) x = myFirstMarker->x; // all projections of a point share the time coordinate
-  myMarkers.at(iDir) = Point{x, y};
-
-  if(!myFirstMarker){
+  if(!myFirstMarker){ // first projection of a new point
+    myTimeLines.push_back({x, int(myTimeLines.size())+1}); // clicked time on the charge vs time panel
     myFirstMarker = Point{x, y};
+    myFirstDir = iDir;
+    myMarkers.at(iDir) = Point{x, y};
     return true;
   }
+  // second projection: the time of the first click, the third projection from the geometry
+  x = myFirstMarker->x;
+  int missingDir = 3 - myFirstDir - iDir; // U+V+W = 0+1+2
+  Point3P aPoint;
+  aPoint.at(myFirstDir) = *myFirstMarker;
+  aPoint.at(iDir) = Point{x, y};
+  aPoint.at(missingDir) = Point{x, getMissingYCoordinate(myFirstDir, myFirstMarker->y, iDir, y, missingDir)};
+  myPoints.push_back({aPoint, {myFirstDir, iDir}});
 
-  int missingDir = findMissingMarkerDir();
-  if(missingDir<0) return true;
-  myMarkers.at(missingDir) = Point{x, getMissingYCoordinate(missingDir)};
-  for(int strip_dir=projection_type::DIR_U;strip_dir<=projection_type::DIR_W;++strip_dir){
-    updateSegments(strip_dir);
-  }
-  resetMarkers(false);
+  for(auto & item: myMarkers) item.reset();
+  myFirstMarker.reset();
+  myFirstDir = -1;
+  isChanged = true;
+  pointsChanged();
+  if(!needsMorePoints()) acceptPoints = false; // the segment / track is complete
   return true;
 }
 /////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////
-void ManualRecoTool::updateSegments(int iDir){
+bool ManualRecoTool::movePoint(size_t index, int iDir, double x, double y){
 
-  std::vector<Segment> & aSegments = mySegments.at(iDir);
-  const Point & aMarker = *myMarkers.at(iDir);
+  if(!canMovePoints() || index>=myPoints.size()) return false;
+  if(iDir<projection_type::DIR_U || iDir>projection_type::DIR_W) return false;
 
-  if(aSegments.size() && !isLastSegmentComplete(iDir)){
-    aSegments.back().x2 = aMarker.x;
-    aSegments.back().y2 = aMarker.y;
-    return;
-  }
-  Segment aSegment{aMarker.x, aMarker.y, std::nan(""), std::nan(""), int(2+aSegments.size())};
-  if(aSegments.size()){ // all segments start at the common vertex
-    aSegment.x1 = aSegments.front().x1;
-    aSegment.y1 = aSegments.front().y1;
-    aSegment.x2 = aMarker.x;
-    aSegment.y2 = aMarker.y;
-  }
-  aSegments.push_back(aSegment);
+  ClickedPoint & aPoint = myPoints.at(index);
+  // the other projection set by the user keeps its strip coordinate
+  int keptDir = aPoint.clickedDirs[0]==iDir ? aPoint.clickedDirs[1] : aPoint.clickedDirs[0];
+  if(aPoint.clickedDirs[0]!=iDir && aPoint.clickedDirs[1]!=iDir) keptDir = aPoint.clickedDirs[1];
+  int missingDir = 3 - keptDir - iDir;
+  double keptY = aPoint.p.at(keptDir).y;
+  aPoint.p.at(iDir) = Point{x, y};
+  aPoint.p.at(keptDir) = Point{x, keptY};
+  aPoint.p.at(missingDir) = Point{x, getMissingYCoordinate(keptDir, keptY, iDir, y, missingDir)};
+  aPoint.clickedDirs = {keptDir, iDir};
+  if(index<myTimeLines.size()) myTimeLines.at(index).x = x;
+
+  isChanged = true;
+  pointsChanged();
+  return true;
 }
 /////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////
-bool ManualRecoTool::isLastSegmentComplete(int iDir) const {
-
-  const std::vector<Segment> & aSegments = mySegments.at(iDir);
-  return aSegments.empty() ||
-    (!std::isnan(aSegments.back().x2) && !std::isnan(aSegments.back().y2));
-}
-/////////////////////////////////////////////////////////
-/////////////////////////////////////////////////////////
-int ManualRecoTool::findMissingMarkerDir() const {
-
-  for(int strip_dir=projection_type::DIR_U;strip_dir<=projection_type::DIR_W;++strip_dir){
-    if(!myMarkers.at(strip_dir)) return strip_dir;
-  }
-  return -1;
-}
-/////////////////////////////////////////////////////////
-/////////////////////////////////////////////////////////
-double ManualRecoTool::getMissingYCoordinate(int missingDir) const {
-
+double ManualRecoTool::getMissingYCoordinate(int dirA, double posA, int dirB, double posB,
+                                             int missingDir) const {
   if(!myGeometry) return 0.0;
-  int dir[2] = {-1, -1};
-  double pos[2] = {0.0, 0.0};
-  int counter = 0;
-  for(int strip_dir=projection_type::DIR_U;strip_dir<=projection_type::DIR_W;++strip_dir){
-    if(!myMarkers.at(strip_dir) || strip_dir==missingDir) continue;
-    if(counter==2) break;
-    dir[counter] = strip_dir;
-    pos[counter] = myMarkers.at(strip_dir)->y;
-    ++counter;
-  }
   TVector2 point;
-  if(counter!=2 || !myGeometry->GetUVWCrossPointInMM(dir[0], pos[0], dir[1], pos[1], point)){
+  if(!myGeometry->GetUVWCrossPointInMM(dirA, posA, dirB, posB, point)){
     std::cout<<"ManualRecoTool: cannot calculate the intersection point for direction "
              <<missingDir<<std::endl;
     return 0.0;
@@ -148,16 +152,9 @@ double ManualRecoTool::getMissingYCoordinate(int missingDir) const {
 /////////////////////////////////////////////////////////
 std::vector<double> ManualRecoTool::takeSegmentsForFit(){
 
-  std::vector<double> segmentsXY;
-  size_t nSegments = mySegments.at(projection_type::DIR_U).size();
-  for(const auto & item: mySegments) nSegments = std::min(nSegments, item.size());
-  for(size_t iSegment=0;iSegment<nSegments;++iSegment){
-    for(const auto & item: mySegments){
-      const Segment & aSegment = item.at(iSegment);
-      segmentsXY.insert(segmentsXY.end(), {aSegment.x1, aSegment.y1, aSegment.x2, aSegment.y2});
-    }
-  }
-  reset(true);
+  std::vector<double> segmentsXY = makeSegmentsForFit();
+  acceptPoints = false;
+  isChanged = false;
   return segmentsXY;
 }
 /////////////////////////////////////////////////////////
