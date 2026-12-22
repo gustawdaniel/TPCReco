@@ -83,7 +83,8 @@ typedef struct {Float_t eventId, frameId,
     lineFitLoss, dEdxFitLoss, dEdxFitSigma,
     maxProjWidth,
     chargeEnergy, chargeRatio,
-    nSegments;
+    nSegments,
+    mlThreeProngProbability;
     } TrackData;
 /////////////////////////
 int tpcReco(boost::property_tree::ptree & aConfig) {
@@ -123,7 +124,8 @@ int tpcReco(boost::property_tree::ptree & aConfig) {
   leafNames += "lineFitLoss:dEdxFitLoss:dEdxFitSigma:";
   leafNames += "maxProjWidth:";
   leafNames += "chargeEnergy:chargeRatio:";
-  leafNames += "nSegments";
+  leafNames += "nSegments:";
+  leafNames += "mlThreeProngProbability";
   tree->Branch("track",&track_data,leafNames.c_str());
 
   // optional tree with the full reconstruction (Track3D) for the analysis programs that read
@@ -338,6 +340,7 @@ int tpcReco(boost::property_tree::ptree & aConfig) {
     // 1: alpha only or dot, 2: alpha + recoil, 3: three alphas (reconstruction.threeProngFit; then the
     // alpha leaves are the longest segment, the carbon end leaves the last (shortest) one, eventType = 2)
     track_data.nSegments = aTrack3D.getSegments().size();
+    track_data.mlThreeProngProbability = aTrack3D.getMLThreeProngProbability(); // -1 without an ML model
     tree->Fill();
     if(recoTree){
       *recoTrackPtr = aTrack3D;

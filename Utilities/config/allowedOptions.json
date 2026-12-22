@@ -542,7 +542,7 @@
         "group":"reconstruction",
         "type" : "string",
         "defaultValue" : "",
-        "description" : "Path to the TensorFlow model Keras file.\nType: string"
+        "description" : "Path to the TensorFlow SavedModel directory (may be relative to the resources directory). If the model has a three-prong output (outputDim [1, 13]), its three-prong probability is written by tpcReco as mlThreeProngProbability, also when the track comes from the usual reconstruction.\nType: string"
     },
     "gainTableFile":{
         "group":"reconstruction",

@@ -162,6 +162,7 @@ double TrackBuilder::getChargeRatio(double charge, double gainRaw, const Hypothe
 void TrackBuilder::setEvent(std::shared_ptr<EventTPC> aEvent){
 
   myEventPtr = aEvent;
+  mlRunDone = false;
   myFittedTrack = Track3D();
   
   std::string hName, hTitle;
@@ -288,7 +289,7 @@ void TrackBuilder::reconstruct(){
     //my2DSeeds[iDir] = findSegment2DCollection(iDir);    
   }
   Track3D aTrackCandidate;
-  if(useMLTrack && myMLTrackBuilder->isValid()){
+  if(useMLTrack && runMLModel()){
     // the track of the ML model as it is: no line fit, no dE/dx fit
     aTrackCandidate = buildMLTrack();
     myTrack3DSeed = aTrackCandidate.getSegments().front();
@@ -327,6 +328,9 @@ void TrackBuilder::reconstruct(){
 
   GainTable::Entry gains;
   if(getRunGains(gains)) aTrackCandidate.setChargeGain(gains.gainCal);
+  // also for the usual reconstruction: probability of three prongs
+  if(myMLTrackBuilder->hasThreeProngOutput() && runMLModel())
+    aTrackCandidate.setMLThreeProngProbability(myMLTrackBuilder->getThreeProngProbability());
 
   myFittedTrack = aTrackCandidate;
 
@@ -336,9 +340,18 @@ void TrackBuilder::reconstruct(){
 }
 /////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////
+bool TrackBuilder::runMLModel(){
+
+  if(!mlRunDone){
+    mlRunDone = true;
+    hasMLResult = myMLTrackBuilder->isValid() && myMLTrackBuilder->run(myEventPtr);
+  }
+  return hasMLResult;
+}
+/////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////
 Track3D TrackBuilder::buildMLTrack(){
 
-  myMLTrackBuilder->run(myEventPtr);
   const bool isThreeProng = myMLTrackBuilder->hasThreeProngOutput() &&
     myMLTrackBuilder->getThreeProngProbability()>0.5; // as in the exported model, which orders its points accordingly
 
@@ -926,8 +939,7 @@ TrackSegment3D TrackBuilder::buildSegment3D(int iTrack2DSeed, bool guiMode){
 
   TrackSegment3D a3DSeed;
   a3DSeed.setGeometry(myGeometryPtr); 
-  if(myMLTrackBuilder->isValid() && useMLSeed) {
-    myMLTrackBuilder->run(myEventPtr);
+  if(useMLSeed && runMLModel()) {
     a3DSeed.setBiasTangent(myMLTrackBuilder->getBias(),
                            myMLTrackBuilder->getTangent());   
     a3DSeed.setRecHits(myRecHits);                  
@@ -1111,8 +1123,7 @@ Track3D TrackBuilder::fitEventHypothesis(const Track3D & aTrackCandidate){
   // otherwise no constraint
   bool hasMLVertex = false;
   double mlVertexOffset = 0.0;
-  if(myMLTrackBuilder->isValid() && useMLConstraint) {
-    myMLTrackBuilder->run(myEventPtr);
+  if(useMLConstraint && runMLModel()) {
     mlVertexOffset = (myMLTrackBuilder->getCarbonEnd() - myMLTrackBuilder->getVertex()).Mag();
     hasMLVertex = true;
   }
