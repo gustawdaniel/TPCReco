@@ -27,6 +27,12 @@ public:
     TVector3 getAlphaEnd() const { return aAlphaEnd; }
     TVector3 getCarbonEnd() const { return aCarbonEnd; }
 
+    /// Models with outputDim [1, 13]: probability of three prongs and the end of the third prong.
+    /// For three prongs the alpha and carbon ends above are the ends of the first two alphas.
+    bool hasThreeProngOutput() const { return output_lenght>=13; }
+    double getThreeProngProbability() const { return threeProngProbability; }
+    TVector3 getThirdEnd() const { return aThirdEnd; }
+
     bool isValid() const {
         return (graph != nullptr) && (session != nullptr);
     }
@@ -49,7 +55,8 @@ private:
     std::int64_t output_lenght;
     std::vector<float> inputVec, outputVec;
 
-    TVector3 aVertex, aAlphaEnd, aCarbonEnd;
+    TVector3 aVertex, aAlphaEnd, aCarbonEnd, aThirdEnd;
+    double threeProngProbability{0.0};
     TVector3 aBias, aTangent;
     filter_type myHitFilter{filter_type::threshold};
     bool myLogPoints{false};

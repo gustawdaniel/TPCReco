@@ -70,6 +70,7 @@ TrackBuilder::TrackBuilder(boost::property_tree::ptree& myConfig) {
   myMLTrackBuilder = std::make_shared<TensorflowModel>(myConfig);
   useMLSeed = myConfig.get<bool>("reconstruction.mlSeed", true);
   useMLConstraint = myConfig.get<bool>("reconstruction.mlVertexConstraint", true);
+  useMLTrack = myConfig.get<bool>("reconstruction.mlTrack", false);
 
   // charge gain per setup: track charge -> MeV, and R = Q/(G_raw E_dep) in the dE/dx fit
   dEdxOrientationByR = myConfig.get<bool>("reconstruction.dEdxOrientationByR", false);
@@ -286,52 +287,43 @@ void TrackBuilder::reconstruct(){
     //fillHoughAccumulator(iDir);
     //my2DSeeds[iDir] = findSegment2DCollection(iDir);    
   }
-  std::cout<<KBLU<<"Before building 3D segment from 2D seeds"<<RST<<std::endl;
-  myTrack3DSeed = buildSegment3D();
-  
   Track3D aTrackCandidate;
-  aTrackCandidate.addSegment(myTrack3DSeed);
-  aTrackCandidate = fitTrack3D(aTrackCandidate);
-  // charge profile of the initial 3D track
-  myProfileBuilder.fill(aTrackCandidate);
-
-  std::cout<<KBLU<<"Track length before hypothesis fit: "<<RST<<aTrackCandidate.getLength()<<std::endl;
-
-  if(aTrackCandidate.getLength()>minTkLenghtWithHypothesis){
-    aTrackCandidate = fitEventHypothesis(aTrackCandidate);
-    // the track improved by the dE/dx fit (alpha, carbon): profile filled again
+  if(useMLTrack && myMLTrackBuilder->isValid()){
+    // the track of the ML model as it is: no line fit, no dE/dx fit
+    aTrackCandidate = buildMLTrack();
+    myTrack3DSeed = aTrackCandidate.getSegments().front();
     myProfileBuilder.fill(aTrackCandidate);
   }
+  else{
+    std::cout<<KBLU<<"Before building 3D segment from 2D seeds"<<RST<<std::endl;
+    myTrack3DSeed = buildSegment3D();
 
-  // three prongs: a segment of the two-prong track whose width grows after the vertex is split
-  if(threeProngFitEnabled && aTrackCandidate.getSegments().size()==2 &&
-     aTrackCandidate.getSegments().front().getPID()==pid_type::ALPHA){
-    const ThreeProngBuilder::Result aThreeProng = myThreeProngBuilder.build(aTrackCandidate);
-    std::cout<<KBLU<<"Three-prong fit: "<<RST<<aThreeProng.message<<std::endl;
-    if(aThreeProng.valid){
-      const double twoProngLoss = aTrackCandidate.getHypothesisFitLoss();
-      aTrackCandidate = aThreeProng.track;
+    aTrackCandidate.addSegment(myTrack3DSeed);
+    aTrackCandidate = fitTrack3D(aTrackCandidate);
+    // charge profile of the initial 3D track
+    myProfileBuilder.fill(aTrackCandidate);
+
+    std::cout<<KBLU<<"Track length before hypothesis fit: "<<RST<<aTrackCandidate.getLength()<<std::endl;
+
+    if(aTrackCandidate.getLength()>minTkLenghtWithHypothesis){
+      aTrackCandidate = fitEventHypothesis(aTrackCandidate);
+      // the track improved by the dE/dx fit (alpha, carbon): profile filled again
       myProfileBuilder.fill(aTrackCandidate);
-      fitThreeProngdEdx(aTrackCandidate, twoProngLoss);
+    }
+
+    // three prongs: a segment of the two-prong track whose width grows after the vertex is split
+    if(threeProngFitEnabled && aTrackCandidate.getSegments().size()==2 &&
+       aTrackCandidate.getSegments().front().getPID()==pid_type::ALPHA){
+      const ThreeProngBuilder::Result aThreeProng = myThreeProngBuilder.build(aTrackCandidate);
+      std::cout<<KBLU<<"Three-prong fit: "<<RST<<aThreeProng.message<<std::endl;
+      if(aThreeProng.valid){
+        const double twoProngLoss = aTrackCandidate.getHypothesisFitLoss();
+        aTrackCandidate = aThreeProng.track;
+        myProfileBuilder.fill(aTrackCandidate);
+        fitThreeProngdEdx(aTrackCandidate, twoProngLoss);
+      }
     }
   }
-
-  ///TEST
-  if(myMLTrackBuilder->isValid() && aTrackCandidate.getSegments().size()<0) {
-    aTrackCandidate = Track3D();
-    TrackSegment3D aSegment;
-    aSegment.setGeometry(myGeometryPtr); 
-    myMLTrackBuilder->run(myEventPtr);
-    aSegment.setStartEnd(myMLTrackBuilder->getVertex(),
-                          myMLTrackBuilder->getAlphaEnd());
-    aSegment.setRecHits(myRecHits);                     
-    aTrackCandidate.addSegment(aSegment);
-
-    aSegment.setStartEnd(myMLTrackBuilder->getVertex(),
-                          myMLTrackBuilder->getCarbonEnd());                     
-    aTrackCandidate.addSegment(aSegment);    
-  }
-  ////
 
   GainTable::Entry gains;
   if(getRunGains(gains)) aTrackCandidate.setChargeGain(gains.gainCal);
@@ -341,6 +333,31 @@ void TrackBuilder::reconstruct(){
   std::cout<<KBLU<<"Reconstructed track: "<<RST<<std::endl;
   std::cout<<myEventPtr->GetEventInfo()<<std::endl;
   std::cout<<aTrackCandidate<<std::endl;
+}
+/////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////
+Track3D TrackBuilder::buildMLTrack(){
+
+  myMLTrackBuilder->run(myEventPtr);
+  const bool isThreeProng = myMLTrackBuilder->hasThreeProngOutput() &&
+    myMLTrackBuilder->getThreeProngProbability()>0.5; // as in the exported model, which orders its points accordingly
+
+  std::vector<TVector3> ends = {myMLTrackBuilder->getAlphaEnd(), myMLTrackBuilder->getCarbonEnd()};
+  if(isThreeProng) ends.push_back(myMLTrackBuilder->getThirdEnd());
+  const TVector3 aVertex = myMLTrackBuilder->getVertex();
+  std::sort(ends.begin(), ends.end(), [&](const TVector3 & a, const TVector3 & b){
+      return (a-aVertex).Mag()>(b-aVertex).Mag(); });
+
+  Track3D aTrack;
+  for(size_t iEnd=0;iEnd<ends.size();++iEnd){
+    TrackSegment3D aSegment;
+    aSegment.setGeometry(myGeometryPtr);
+    aSegment.setStartEnd(aVertex, ends[iEnd]);
+    aSegment.setRecHits(myRecHits);
+    aSegment.setPID(isThreeProng || iEnd==0 ? pid_type::ALPHA : pid_type::CARBON_12);
+    aTrack.addSegment(aSegment);
+  }
+  return aTrack;
 }
 /////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////

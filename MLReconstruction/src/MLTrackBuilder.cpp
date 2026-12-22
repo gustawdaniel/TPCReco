@@ -126,8 +126,15 @@ void TensorflowModel::convertOutput(){
     aAlphaEnd.SetXYZ(outputVec[1], outputVec[4], outputVec[7]+offset);
     aCarbonEnd.SetXYZ(outputVec[2], outputVec[5], outputVec[8]+offset);
 
+    if(hasThreeProngOutput()){
+      threeProngProbability = outputVec[9];
+      aThirdEnd.SetXYZ(outputVec[10], outputVec[11], outputVec[12]+offset);
+    }
+
     if(myLogPoints) std::cout<<"MLHOOK "<<aVertex.X()<<" "<<aVertex.Y()<<" "<<aVertex.Z()<<" "<<aAlphaEnd.X()<<" "<<aAlphaEnd.Y()<<" "<<aAlphaEnd.Z()
-             <<" "<<aCarbonEnd.X()<<" "<<aCarbonEnd.Y()<<" "<<aCarbonEnd.Z()<<std::endl;
+             <<" "<<aCarbonEnd.X()<<" "<<aCarbonEnd.Y()<<" "<<aCarbonEnd.Z();
+    if(myLogPoints && hasThreeProngOutput()) std::cout<<" "<<threeProngProbability<<" "<<aThirdEnd.X()<<" "<<aThirdEnd.Y()<<" "<<aThirdEnd.Z();
+    if(myLogPoints) std::cout<<std::endl;
     aTangent = (aAlphaEnd - aVertex).Unit();
     aBias = aVertex;
 }

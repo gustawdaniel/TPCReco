@@ -214,6 +214,10 @@ private:
   /// segment (fit failed: fallbackLoss), the matches in myThreeProngMatches
   void fitThreeProngdEdx(Track3D & aTrack, double fallbackLoss);
 
+  /// track with the vertex and the prong ends of the ML model (reconstruction.mlTrack): alpha + carbon,
+  /// or three alphas (longest first) if the three-prong probability is above 0.5
+  Track3D buildMLTrack();
+
   /// Result of one dE/dx fit, copied from the fitter (a second fit overwrites its state).
   struct HypothesisFit {
     pid_type eventType{pid_type::UNKNOWN};
@@ -266,6 +270,7 @@ private:
 
   bool myHistoInitialized;
   bool useMLSeed{true}, useMLConstraint{true};   ///< reconstruction.mlSeed, reconstruction.mlVertexConstraint
+  bool useMLTrack{false};                        ///< reconstruction.mlTrack
   int nAccumulatorRhoBins, nAccumulatorPhiBins;
   std::shared_ptr<TensorflowModel> myMLTrackBuilder;
 
