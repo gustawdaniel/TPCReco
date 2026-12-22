@@ -105,7 +105,7 @@ void TensorflowModel::fillMLInput(std::shared_ptr<EventTPC> eventTPC){
 }
 //////////////////////////////////////////////////////////////////////////////////
 //////////////////////////////////////////////////////////////////////////////////
-bool TensorflowModel::runML(const std::vector<float> & input_data){    
+bool TensorflowModel::runML(const std::vector<float> & input_data){
 
     // Create the input tensor using the stored dimensions.
     TF_Tensor* input_tensor = nullptr;
