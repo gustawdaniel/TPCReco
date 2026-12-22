@@ -1,0 +1,9 @@
+{
+    "reconstruction": {
+        "tfModelPath": "cnn3prong_v1",
+        "tfOutputOp": "PartitionedCall",
+        "inputDim": [1, 256, 512, 3],
+        "outputDim": [1, 13],
+        "mlTrack": true
+    }
+}

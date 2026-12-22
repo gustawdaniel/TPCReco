@@ -542,7 +542,7 @@
         "group":"reconstruction",
         "type" : "string",
         "defaultValue" : "",
-        "description" : "Path to the TensorFlow model Keras file.\nType: string"
+        "description" : "Path to the TensorFlow SavedModel directory (may be relative to the resources directory). If the model has a three-prong output (outputDim [1, 13]), its three-prong probability is written by tpcReco as mlThreeProngProbability, also when the track comes from the usual reconstruction.\nType: string"
     },
     "gainTableFile":{
         "group":"reconstruction",
@@ -735,6 +735,12 @@
         "type" : "bool",
         "defaultValue" : true,
         "description" : "Use the ML carbon length as the vertex constraint of the dE/dx fit when an ML model is loaded.\nType: bool"
+    },
+    "mlTrack":{
+        "group":"reconstruction",
+        "type" : "bool",
+        "defaultValue" : false,
+        "description" : "Take the track (vertex and prong ends) from the ML model as it is, without the 3D line fit and the dE/dx fit: alpha + carbon, or three alphas for models with outputDim [1, 13]. Without a valid ML model the usual reconstruction is run.\nType: bool"
     },
     "inputDim":{
         "group":"reconstruction",

@@ -71,6 +71,11 @@ class Track3D{
 
   double getChargeRatio() const { return chargeRatio;}
 
+  ///Probability of three prongs from the ML model, -1 if not computed.
+  void setMLThreeProngProbability(double aProbability){ mlThreeProngProbability = aProbability;}
+
+  double getMLThreeProngProbability() const { return mlThreeProngProbability;}
+
   double hitDistanceFromBias(const double *par);
 
   double updateAndGetLoss(const double *par);
@@ -98,6 +103,7 @@ class Track3D{
   double hypothesisFitLoss{0};
   double chargeGain{0};  //! G_cal [ADC/MeV], set by the TrackBuilder
   double chargeRatio{0}; //! R of the dE/dx fit, set by the TrackBuilder
+  double mlThreeProngProbability{-1}; //! three-prong probability of the ML model, set by the TrackBuilder
   std::vector<TVector3> myReferenceTangents; //! segment tangents when the TANGENT_ROTATION fit mode was set
 };
 

@@ -4,6 +4,7 @@
 #include "TPCReco/MLTrackBuilder.h"
 #include "TPCReco/tf_functions.h"
 #include "TPCReco/EventTPC.h"
+#include "TPCReco/GeometryTPC.h"
 #include "TPCReco/TrackSegment3D.h"
 #include "TPCReco/colorText.h"
 
@@ -53,6 +54,15 @@ TensorflowModel::TensorflowModel(const boost::property_tree::ptree& aConfig)
         std::cout << "Initialized input_op" << std::endl;
     }
 
+    // Models for more than one pressure or drift velocity have a second input.
+    conditionsInput = TF_Output{TF_GraphOperationByName(graph, "serving_default_run_conditions"), 0};
+    runConditions[0] = myConfig.get<float>("conditions.pressure", 0);
+    if(conditionsInput.oper != nullptr && runConditions[0]<=0){
+        std::cerr <<KRED<< "The ML model needs conditions.pressure" <<RST<< std::endl;
+        input.oper = nullptr; // not valid
+        return;
+    }
+
     // Initialize the output operation.
     const std::string outName = myConfig.get<std::string>("reconstruction.tfOutputOp", "StatefulPartitionedCall_1");
     TF_Operation* output_op = TF_GraphOperationByName(graph, outName.c_str());
@@ -66,6 +76,8 @@ TensorflowModel::TensorflowModel(const boost::property_tree::ptree& aConfig)
 //////////////////////////////////////////////////////////////////////////////////
 //////////////////////////////////////////////////////////////////////////////////
 void TensorflowModel::fillMLInput(std::shared_ptr<EventTPC> eventTPC){
+
+    runConditions[1] = eventTPC->GetGeoPtr()->GetTimeBinWidth();
 
     std::vector<std::shared_ptr<TH2D> > rawHits;
     double max = 1.0;
@@ -93,19 +105,36 @@ void TensorflowModel::fillMLInput(std::shared_ptr<EventTPC> eventTPC){
 }
 //////////////////////////////////////////////////////////////////////////////////
 //////////////////////////////////////////////////////////////////////////////////
-void TensorflowModel::runML(const std::vector<float> & input_data){    
+bool TensorflowModel::runML(const std::vector<float> & input_data){
 
     // Create the input tensor using the stored dimensions.
     TF_Tensor* input_tensor = nullptr;
     tf_functions::create_tensor(TF_FLOAT, inputDim, inputDim.size(), input_data, &input_tensor);
 
+    std::vector<TF_Output> inputs{input};
+    std::vector<TF_Tensor*> inputTensors{input_tensor};
+    if(conditionsInput.oper != nullptr){
+        TF_Tensor* conditions_tensor = nullptr;
+        const std::vector<std::int64_t> conditionsDim{1, 2};
+        tf_functions::create_tensor(TF_FLOAT, conditionsDim, conditionsDim.size(), runConditions, &conditions_tensor);
+        inputs.push_back(conditionsInput);
+        inputTensors.push_back(conditions_tensor);
+    }
+
     // Run the session.
     TF_Tensor* output_tensor = nullptr;
-    tf_functions::run_session(
+    const int status = tf_functions::run_session(
         session,
-        &input, &input_tensor, 1,
+        inputs.data(), inputTensors.data(), inputs.size(),
         &output, &output_tensor, 1
     );
+    for(auto & aTensor: inputTensors) tf_functions::delete_tensor(aTensor);
+    if(status!=0 || output_tensor==nullptr) return false;
+    if(TF_TensorType(output_tensor)!=TF_FLOAT || TF_TensorByteSize(output_tensor)!=output_lenght*sizeof(float)){
+        std::cerr <<KRED<< "The output of the ML model does not match reconstruction.outputDim" <<RST<< std::endl;
+        tf_functions::delete_tensor(output_tensor);
+        return false;
+    }
     // Retrieve the results from the output tensor.
     float* tensor_data = static_cast<float*>(TF_TensorData(output_tensor));
 
@@ -114,8 +143,8 @@ void TensorflowModel::runML(const std::vector<float> & input_data){
     }
 
     // Clean up the temporary tensors.
-    tf_functions::delete_tensor(input_tensor);
     tf_functions::delete_tensor(output_tensor);
+    return true;
 }
 //////////////////////////////////////////////////////////////////////////////////
 //////////////////////////////////////////////////////////////////////////////////
@@ -126,23 +155,31 @@ void TensorflowModel::convertOutput(){
     aAlphaEnd.SetXYZ(outputVec[1], outputVec[4], outputVec[7]+offset);
     aCarbonEnd.SetXYZ(outputVec[2], outputVec[5], outputVec[8]+offset);
 
+    if(hasThreeProngOutput()){
+      threeProngProbability = outputVec[9];
+      aThirdEnd.SetXYZ(outputVec[10], outputVec[11], outputVec[12]+offset);
+    }
+
     if(myLogPoints) std::cout<<"MLHOOK "<<aVertex.X()<<" "<<aVertex.Y()<<" "<<aVertex.Z()<<" "<<aAlphaEnd.X()<<" "<<aAlphaEnd.Y()<<" "<<aAlphaEnd.Z()
-             <<" "<<aCarbonEnd.X()<<" "<<aCarbonEnd.Y()<<" "<<aCarbonEnd.Z()<<std::endl;
+             <<" "<<aCarbonEnd.X()<<" "<<aCarbonEnd.Y()<<" "<<aCarbonEnd.Z();
+    if(myLogPoints && hasThreeProngOutput()) std::cout<<" "<<threeProngProbability<<" "<<aThirdEnd.X()<<" "<<aThirdEnd.Y()<<" "<<aThirdEnd.Z();
+    if(myLogPoints) std::cout<<std::endl;
     aTangent = (aAlphaEnd - aVertex).Unit();
     aBias = aVertex;
 }
 //////////////////////////////////////////////////////////////////////////////////
 //////////////////////////////////////////////////////////////////////////////////
-void TensorflowModel::run(std::shared_ptr<EventTPC> aEventTPC) {
+bool TensorflowModel::run(std::shared_ptr<EventTPC> aEventTPC) {
 
   if(!isValid()) {
         std::cout <<KRED<< "TensorFlow model is not valid." << RST << std::endl;
-        return;
+        return false;
     }
 
     fillMLInput(aEventTPC);
-    runML(inputVec);
+    if(!runML(inputVec)) return false;
     convertOutput();
+    return true;
 }
 //////////////////////////////////////////////////////////////////////////////////
 //////////////////////////////////////////////////////////////////////////////////
