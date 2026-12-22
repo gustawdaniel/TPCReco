@@ -39,9 +39,10 @@ also with `mlTrack`. `mlThreeProngProbability` is then -1.
 ## Range of validity
 
 * **Photon energy 8.5-11.5 MeV**, tracks up to 104 mm at 130 mbar.
-* **Do not use it for the 13.1 MeV runs.** The alpha is longer there than in the training (about 156 mm at 130 mbar), and the
-  result is wrong: alpha end within 10 mm of the classical one in 1 % (190 mbar) and 5 % (250 mbar) of the events.
-  Older networks trained at 190 and 250 mbar give 77 % and 93 % in the same test. One network for all energies needs a new training.
+* **Do not use it for the 13.1 MeV runs.** The alpha is longer there than in the training (about 157 mm at 130 mbar), and the
+  result is wrong: alpha end within 10 mm of the classical one in 4 % (190 mbar) and 14 % (250 mbar) of the events
+  (O16 peak, 200 events each). The same images made smaller, so that the tracks are as long as in the training, give 64 % and 60 %.
+  An older network trained at 190 and 250 mbar gives 92 % and 93 % in the same test. One network for all energies needs a new training.
 * Pressure: training at 130 mbar. Other pressures are scaled to 130 mbar (ranges go as 1/p).
 * No protons: every event is alpha + C or three alphas.
 * No momentum balance is used, so tracks outside the beam are not forced to the beam kinematics.
